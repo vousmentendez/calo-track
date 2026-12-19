@@ -20,6 +20,7 @@ const HEADER_ROW = [
   'PhuChieu_kcal',
   'Toi_kcal',
   'HoaQua_kcal',
+  'AnVat_kcal',
   'DuLieu_JSON',
 ];
 
@@ -143,7 +144,7 @@ async function ensureNhatKyTab(sheetId, token) {
 }
 
 /**
- * Chuyển đổi 1 ngày thành 1 dòng 13 cột (có Protein_g, Fat_g, Carb_g) cho tab NhatKy.
+ * Chuyển đổi 1 ngày thành 1 dòng 14 cột (có Protein_g, Fat_g, Carb_g, AnVat_kcal) cho tab NhatKy.
  */
 function dayToRow(dayLog, foodMap) {
   const sang = sumMealKcal(dayLog.meals?.sang || []);
@@ -151,6 +152,7 @@ function dayToRow(dayLog, foodMap) {
   const phuChieu = sumMealKcal(dayLog.meals?.phuChieu || []);
   const toi = sumMealKcal(dayLog.meals?.toi || []);
   const hoaQua = sumMealKcal(dayLog.meals?.hoaQua || []);
+  const anVat = sumMealKcal(dayLog.meals?.anVat || []);
   const macros = sumDayMacros(dayLog, foodMap);
 
   return [
@@ -166,6 +168,7 @@ function dayToRow(dayLog, foodMap) {
     phuChieu,
     toi,
     hoaQua,
+    anVat,
     JSON.stringify(dayLog),
   ];
 }
@@ -193,10 +196,10 @@ export async function pushToSheet(state) {
     const values = [HEADER_ROW, ...days.map((d) => dayToRow(d, foodMap))];
 
     // Xóa nội dung cũ trước để không còn dòng thừa
-    const clearUrl = `${API_BASE}/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(`${SHEET_TAB}!A:M`)}:clear`;
+    const clearUrl = `${API_BASE}/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(`${SHEET_TAB}!A:N`)}:clear`;
     await sheetsFetch(clearUrl, tok, { method: 'POST', body: '{}' });
 
-    const range = `${SHEET_TAB}!A1:M${values.length}`;
+    const range = `${SHEET_TAB}!A1:N${values.length}`;
     const updateUrl = `${API_BASE}/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(range)}?valueInputOption=RAW`;
     await sheetsFetch(updateUrl, tok, {
       method: 'PUT',
@@ -233,7 +236,7 @@ export async function pullFromSheet(state) {
   const runPull = async (tok) => {
     await ensureNhatKyTab(sheetId, tok);
 
-    const range = `${SHEET_TAB}!A2:M`;
+    const range = `${SHEET_TAB}!A2:N`;
     const getUrl = `${API_BASE}/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(range)}`;
     const data = await sheetsFetch(getUrl, tok);
     const rows = Array.isArray(data.values) ? data.values : [];
@@ -243,8 +246,8 @@ export async function pullFromSheet(state) {
       const dateStr = String(row[0] || '').trim();
       if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) continue;
 
-      // Hỗ trợ cả định dạng mới (cột M / index 12) và định dạng cũ (cột J / index 9)
-      const jsonCol = row[12] || row[9];
+      // Hỗ trợ cả định dạng mới (cột N / index 13) và các định dạng cũ (index 12, 9)
+      const jsonCol = row[13] || row[12] || row[9];
       if (jsonCol) {
         try {
           const parsed = JSON.parse(jsonCol);

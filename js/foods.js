@@ -86,6 +86,7 @@ export const DEFAULT_FOODS = [
 
   // Đồ uống & Khác
   { id: 'dau-an', name: 'Dầu ăn (1 thìa nhỏ ~5g)', kcal: 884, p: 0.0, f: 100.0, c: 0.0, category: 'do-uong', defaultGrams: 6 },
+  { id: 'sua-dac-viet-tuan', name: 'Sữa đặc', kcal: 334, p: 2.7, f: 10.8, c: 56.7, category: 'do-uong', defaultGrams: 20 },
   { id: 'sua-tuoi-khong-duong', name: 'Sữa tươi không đường', kcal: 61, p: 3.2, f: 3.3, c: 4.8, category: 'do-uong', defaultGrams: 200 },
   { id: 'sua-tuoi-co-duong', name: 'Sữa tươi có đường', kcal: 76, p: 3.0, f: 3.2, c: 8.8, category: 'do-uong', defaultGrams: 200 },
   { id: 'sua-chua-khong-duong', name: 'Sữa chua không đường (1 hộp 100g)', kcal: 63, p: 3.7, f: 3.0, c: 5.3, category: 'do-uong', defaultGrams: 100 },

@@ -33,6 +33,7 @@
         </div>
       </div>
       <div class="header-actions">
+        <button type="button" class="icon-btn" id="exportJpegHeaderBtn" aria-label="Xuất ảnh JPEG thống kê ngày" title="Xuất ảnh JPEG ngày này">📸</button>
         <button type="button" class="icon-btn" id="themeToggleBtn" aria-label="Chuyển chế độ sáng/tối" title="Chuyển sáng/tối">🌓</button>
       </div>
     </header>
@@ -178,9 +179,12 @@
           </div>
         </div>
 
-        <!-- 5 bữa ăn -->
-        <div class="section-heading">Nhật ký 5 bữa ăn</div>
+        <!-- Các bữa ăn -->
+        <div class="section-heading">Nhật ký bữa ăn</div>
         <div id="mealsContainer" class="quick-row"></div>
+
+        <!-- Nút xuất ảnh thống kê ngày -->
+        <button type="button" class="btn btn-secondary btn-full" id="exportJpegBtn">📸 Xuất ảnh thống kê ngày (JPEG)</button>
       </section>
 
       <!-- ==================== MÀN CÂN NẶNG ==================== -->
@@ -206,6 +210,15 @@
             <strong class="stat-value" id="statRateWeight">--</strong>
             <span class="stat-sub">kg / tuần</span>
           </div>
+        </div>
+
+        <!-- Thẻ TDEE thực tế (Adaptive TDEE) -->
+        <div class="card adaptive-card" id="adaptiveTdeeCard">
+          <div class="card-header" style="margin-bottom: 8px;">
+            <h2 class="card-title">🧠 TDEE thực tế</h2>
+            <span class="adaptive-badge" id="adaptiveBadge">Đang thu thập</span>
+          </div>
+          <div id="adaptiveTdeeBody"></div>
         </div>
 
         <div class="card">
@@ -420,6 +433,41 @@
           <button type="button" class="btn btn-primary" id="confirmAddFoodBtn">Thêm</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- Modal nhập nhanh Calo cho Ăn vặt -->
+  <div class="modal-backdrop" id="quickKcalModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="quickKcalModalTitle">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3 class="modal-title" id="quickKcalModalTitle">🍪 Thêm calo — Ăn vặt</h3>
+        <button type="button" class="icon-btn" id="closeQuickKcalModalBtn" aria-label="Đóng">✕</button>
+      </div>
+
+      <div class="form-grid">
+        <div class="form-group full">
+          <label class="form-label" for="quickKcalName">Tên món ăn vặt</label>
+          <input type="text" id="quickKcalName" class="form-input" placeholder="VD: Bánh khoai tây" autocomplete="off" />
+        </div>
+        <div class="form-group full">
+          <label class="form-label" for="quickKcalAmount">Số Calo (kcal) *</label>
+          <input type="number" id="quickKcalAmount" class="form-input" inputmode="numeric" min="1" max="5000" placeholder="VD: 220" />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="quickKcalP">Protein (g)</label>
+          <input type="number" id="quickKcalP" class="form-input" inputmode="decimal" step="0.1" min="0" max="500" placeholder="Tùy chọn" />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="quickKcalF">Chất béo (g)</label>
+          <input type="number" id="quickKcalF" class="form-input" inputmode="decimal" step="0.1" min="0" max="500" placeholder="Tùy chọn" />
+        </div>
+        <div class="form-group full">
+          <label class="form-label" for="quickKcalC">Tinh bột (g)</label>
+          <input type="number" id="quickKcalC" class="form-input" inputmode="decimal" step="0.1" min="0" max="500" placeholder="Tùy chọn" />
+        </div>
+      </div>
+
+      <button type="button" class="btn btn-primary btn-full" id="confirmQuickKcalBtn">+ Thêm vào Ăn vặt</button>
     </div>
   </div>
 

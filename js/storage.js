@@ -210,16 +210,29 @@ export function mergeDaysFromRemote(state, remoteDays = []) {
     normalized.updatedAt = rDay.updatedAt || new Date().toISOString();
     MEAL_DEFS.forEach((m) => {
       if (Array.isArray(rDay.meals?.[m.id])) {
-        normalized.meals[m.id] = rDay.meals[m.id].map((it) => ({
-          id: it.id || `imp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          foodId: it.foodId || '',
-          name: String(it.name || 'Món ăn'),
-          kcalPer100g: Number(it.kcalPer100g) || 0,
-          pPer100g: it.pPer100g !== undefined ? Number(it.pPer100g) || 0 : undefined,
-          fPer100g: it.fPer100g !== undefined ? Number(it.fPer100g) || 0 : undefined,
-          cPer100g: it.cPer100g !== undefined ? Number(it.cPer100g) || 0 : undefined,
-          grams: Number(it.grams) || 0,
-        }));
+        normalized.meals[m.id] = rDay.meals[m.id].map((it) => {
+          if (it.isDirect) {
+            return {
+              id: it.id || `imp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              isDirect: true,
+              name: String(it.name || 'Ăn vặt'),
+              directKcal: Math.round(Number(it.directKcal) || 0),
+              directP: Number(it.directP) || 0,
+              directF: Number(it.directF) || 0,
+              directC: Number(it.directC) || 0,
+            };
+          }
+          return {
+            id: it.id || `imp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            foodId: it.foodId || '',
+            name: String(it.name || 'Món ăn'),
+            kcalPer100g: Number(it.kcalPer100g) || 0,
+            pPer100g: it.pPer100g !== undefined ? Number(it.pPer100g) || 0 : undefined,
+            fPer100g: it.fPer100g !== undefined ? Number(it.fPer100g) || 0 : undefined,
+            cPer100g: it.cPer100g !== undefined ? Number(it.cPer100g) || 0 : undefined,
+            grams: Number(it.grams) || 0,
+          };
+        });
       }
     });
     state.days[rDay.date] = normalized;

@@ -5,6 +5,7 @@ import {
   MEAL_DEFS,
   calcItemKcal,
   calcItemMacros,
+  calculateAdaptiveTDEE,
   calculateBMR,
   calculateCarbSuggestion,
   calculateMacroTargets,
@@ -20,6 +21,7 @@ import {
   toDateStr,
 } from './calc.js';
 import { renderWeightChart } from './chart.js';
+import { exportDaySummaryJpeg } from './export-image.js';
 import { CARB_SUGGESTION_OPTIONS, FOOD_CATEGORIES, normalizeVi } from './foods.js';
 import { extractSheetId, pullFromSheet, pushToSheet } from './sheets.js';
 import {
@@ -46,6 +48,8 @@ let weightRange = '30';
 // Trạng thái modal thêm món
 let modalMealId = null;
 let modalCategory = 'all';
+let modalLockedCategory = null;
+let modalLockedFoodIds = null;
 let modalSearch = '';
 let modalSelectedFood = null;
 
@@ -315,11 +319,15 @@ function renderMealsList(day, dailyTarget) {
             .map((it) => {
               const fb = it.foodId ? foodMap.get(it.foodId) : null;
               const m = calcItemMacros(it, fb);
+              const hasAnyMacro = m.p > 0 || m.f > 0 || m.c > 0;
+              const metaText = it.isDirect
+                ? (hasAnyMacro ? `Nhập nhanh • P ${fmtMacro(m.p)}g · F ${fmtMacro(m.f)}g · C ${fmtMacro(m.c)}g` : 'Nhập nhanh calo')
+                : `${it.grams}g • P ${fmtMacro(m.p)}g · F ${fmtMacro(m.f)}g · C ${fmtMacro(m.c)}g`;
               return `
                 <li class="meal-item">
                   <div class="meal-item-info">
                     <div class="meal-item-name">${escapeHtml(it.name)}</div>
-                    <div class="meal-item-meta">${it.grams}g • P ${fmtMacro(m.p)}g · F ${fmtMacro(m.f)}g · C ${fmtMacro(m.c)}g</div>
+                    <div class="meal-item-meta">${metaText}</div>
                   </div>
                   <div class="meal-item-right">
                     <span class="meal-item-kcal">${m.kcal} kcal</span>
@@ -330,15 +338,15 @@ function renderMealsList(day, dailyTarget) {
             })
             .join('')}
         </ul>`
-      : `<p class="meal-empty">Chưa có món nào trong bữa ${meal.name.toLowerCase()}.</p>`;
+      : `<p class="meal-empty">${meal.isQuickKcal ? 'Chưa có món ăn vặt nào.' : `Chưa có món nào trong bữa ${meal.name.toLowerCase()}.`}</p>`;
 
-    // Gợi ý tinh bột: chỉ hiện khi bữa đã có món khác, CHƯA có món tinh bột nào, và còn thiếu >= 15 kcal
+    // Gợi ý tinh bột: chỉ hiện ở các bữa thường (không hiện ở Trước tập / Hoa quả / Ăn vặt), khi đã có món khác, CHƯA có món tinh bột nào, và còn thiếu >= 15 kcal
     const hasCarbInMeal = items.some((it) => {
       const fb = it.foodId ? foodMap.get(it.foodId) : null;
       return fb?.category === 'tinh-bot';
     });
     let carbHtml = '';
-    if (items.length > 0 && !hasCarbInMeal && mealRem >= 15) {
+    if (!meal.isQuickKcal && !meal.fixedCategory && !meal.fixedFoodIds && items.length > 0 && !hasCarbInMeal && mealRem >= 15) {
       const suggestion = calculateCarbSuggestion(mealRem, carbOption);
       if (suggestion) {
         const chipsHtml = CARB_SUGGESTION_OPTIONS.map(
@@ -368,6 +376,14 @@ function renderMealsList(day, dailyTarget) {
       }
     }
 
+    const mealSubHtml = meal.isQuickKcal
+      ? `<div class="meal-kcal-sub"><strong>${mealKcal}</strong> kcal • Nhập nhanh</div>`
+      : `<div class="meal-kcal-sub ${isOver ? 'is-over' : ''}"><strong>${mealKcal}</strong> / ${mealTarget} kcal</div>`;
+
+    const mealBarHtml = meal.isQuickKcal
+      ? `<div style="height: 8px;"></div>`
+      : `<div class="meal-bar-bg"><div class="meal-bar-fill ${isOver ? 'is-over' : ''}" style="width: ${barPct}%"></div></div>`;
+
     return `
       <div class="card meal-card">
         <div class="meal-header">
@@ -375,17 +391,13 @@ function renderMealsList(day, dailyTarget) {
             <span class="meal-icon">${meal.icon}</span>
             <div>
               <h3 class="meal-name">${meal.name}</h3>
-              <div class="meal-kcal-sub ${isOver ? 'is-over' : ''}">
-                <strong>${mealKcal}</strong> / ${mealTarget} kcal
-              </div>
-              ${items.length ? `<div class="meal-macro-line">P ${fmtMacro(mealMacros.p)}g · F ${fmtMacro(mealMacros.f)}g · C ${fmtMacro(mealMacros.c)}g</div>` : ''}
+              ${mealSubHtml}
+              ${items.length && (mealMacros.p > 0 || mealMacros.f > 0 || mealMacros.c > 0) ? `<div class="meal-macro-line">P ${fmtMacro(mealMacros.p)}g · F ${fmtMacro(mealMacros.f)}g · C ${fmtMacro(mealMacros.c)}g</div>` : ''}
             </div>
           </div>
-          <button type="button" class="meal-add-btn" data-open-meal="${meal.id}">+ Thêm món</button>
+          <button type="button" class="meal-add-btn" data-open-meal="${meal.id}">${meal.isQuickKcal ? '+ Thêm calo' : '+ Thêm món'}</button>
         </div>
-        <div class="meal-bar-bg">
-          <div class="meal-bar-fill ${isOver ? 'is-over' : ''}" style="width: ${barPct}%"></div>
-        </div>
+        ${mealBarHtml}
         ${itemsHtml}
         ${carbHtml}
       </div>
@@ -395,14 +407,26 @@ function renderMealsList(day, dailyTarget) {
 
 // ==================== MODAL THÊM MÓN ====================
 function openFoodModal(mealId) {
+  const mealDef = MEAL_DEFS.find((m) => m.id === mealId);
+  if (mealDef?.isQuickKcal) {
+    openQuickKcalModal(mealId);
+    return;
+  }
+
   modalMealId = mealId;
-  modalCategory = 'all';
+  modalLockedCategory = mealDef?.fixedCategory || null;
+  modalLockedFoodIds = Array.isArray(mealDef?.fixedFoodIds) ? mealDef.fixedFoodIds : null;
+  modalCategory = modalLockedCategory || 'all';
   modalSearch = '';
   modalSelectedFood = null;
 
-  const mealDef = MEAL_DEFS.find((m) => m.id === mealId);
   $('foodModalTitle').textContent = `Thêm món — ${mealDef ? mealDef.name : ''}`;
   $('foodSearchInput').value = '';
+  $('foodSearchInput').hidden = Boolean(modalLockedFoodIds);
+  $('foodSearchInput').placeholder =
+    modalLockedCategory === 'hoa-qua'
+      ? 'Tìm hoa quả (VD: ổi, táo, cam, chuối)...'
+      : 'Tìm món ăn (VD: ức gà, cơm, bánh đa)...';
   $('foodGramsInput').value = '100';
 
   renderFoodModalCategories();
@@ -413,24 +437,87 @@ function openFoodModal(mealId) {
   syncVisualViewportHeight();
 }
 
+function openQuickKcalModal(mealId) {
+  modalMealId = mealId;
+  $('quickKcalName').value = '';
+  $('quickKcalAmount').value = '';
+  $('quickKcalP').value = '';
+  $('quickKcalF').value = '';
+  $('quickKcalC').value = '';
+  $('quickKcalModalBackdrop').classList.add('is-open');
+  syncVisualViewportHeight();
+}
+
+function closeQuickKcalModal() {
+  $('quickKcalModalBackdrop').classList.remove('is-open');
+  modalMealId = null;
+}
+
+function confirmQuickKcalAdd() {
+  const mealId = modalMealId || 'anVat';
+  const name = $('quickKcalName').value.trim() || 'Ăn vặt';
+  const kcal = Math.round(Number($('quickKcalAmount').value));
+  if (!kcal || kcal <= 0) {
+    showToast('Vui lòng nhập số calo hợp lệ');
+    return;
+  }
+  const p = Math.max(0, Number($('quickKcalP').value) || 0);
+  const f = Math.max(0, Number($('quickKcalF').value) || 0);
+  const c = Math.max(0, Number($('quickKcalC').value) || 0);
+
+  upsertDayLog(state, selectedDate, (day) => {
+    const list = Array.isArray(day.meals[mealId]) ? [...day.meals[mealId]] : [];
+    list.push({
+      id: `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      isDirect: true,
+      name,
+      directKcal: kcal,
+      directP: p,
+      directF: f,
+      directC: c,
+    });
+    return {
+      ...day,
+      meals: { ...day.meals, [mealId]: list },
+    };
+  });
+
+  closeQuickKcalModal();
+  renderTodayScreen();
+  showToast(`Đã thêm ${name} (${kcal} kcal)`);
+}
+
 function syncVisualViewportHeight() {
   const vv = window.visualViewport;
   if (!vv) return;
   document.documentElement.style.setProperty('--vvh', `${Math.round(vv.height)}px`);
-  const backdrop = $('foodModalBackdrop');
-  if (backdrop) {
-    backdrop.style.top = `${Math.round(vv.offsetTop)}px`;
-  }
+  const topPx = `${Math.round(vv.offsetTop)}px`;
+  ['foodModalBackdrop', 'quickKcalModalBackdrop'].forEach((id) => {
+    const el = $(id);
+    if (el) el.style.top = topPx;
+  });
 }
 
 function closeFoodModal() {
   $('foodModalBackdrop').classList.remove('is-open');
+  $('foodSearchInput').hidden = false;
   modalMealId = null;
+  modalLockedCategory = null;
+  modalLockedFoodIds = null;
   modalSelectedFood = null;
 }
 
 function renderFoodModalCategories() {
   const wrap = $('foodCatChips');
+  if (modalLockedFoodIds) {
+    wrap.innerHTML = `<button type="button" class="cat-chip is-active" disabled>🍌 Chỉ món Trước tập</button>`;
+    return;
+  }
+  if (modalLockedCategory) {
+    const lockedDef = FOOD_CATEGORIES.find((c) => c.id === modalLockedCategory);
+    wrap.innerHTML = `<button type="button" class="cat-chip is-active" disabled>${lockedDef ? lockedDef.label : 'Hoa quả'}</button>`;
+    return;
+  }
   wrap.innerHTML = FOOD_CATEGORIES.map(
     (c) => `
       <button type="button" class="cat-chip ${c.id === modalCategory ? 'is-active' : ''}" data-cat="${c.id}">
@@ -445,6 +532,7 @@ function renderFoodPickerList() {
   const query = normalizeVi(modalSearch);
 
   const filtered = allFoods.filter((f) => {
+    if (modalLockedFoodIds) return modalLockedFoodIds.includes(f.id);
     if (modalCategory !== 'all' && f.category !== modalCategory) return false;
     if (query && !normalizeVi(f.name).includes(query)) return false;
     return true;
@@ -592,6 +680,9 @@ function renderWeightScreen() {
     $('statRateWeight').classList.remove('text-good', 'text-danger');
   }
 
+  // Adaptive TDEE (tính ngược từ cân nặng & calo ăn 28 ngày gần nhất)
+  renderAdaptiveTdeeCard();
+
   // Chart
   renderWeightChart($('weightChartContainer'), filtered);
 
@@ -615,6 +706,53 @@ function renderWeightScreen() {
       )
       .join('');
   }
+}
+
+function renderAdaptiveTdeeCard() {
+  const badge = $('adaptiveBadge');
+  const body = $('adaptiveTdeeBody');
+  if (!badge || !body) return;
+
+  const res = calculateAdaptiveTDEE(state.days, 28);
+  badge.classList.remove('is-high', 'is-medium');
+
+  if (!res.ready) {
+    badge.textContent = 'Đang thu thập';
+    const pct = Math.min(100, Math.round((Math.min(res.daysSpan, 7) / 7) * 100));
+    body.innerHTML = `
+      <p class="adaptive-meta" style="margin-top:0;">${escapeHtml(res.reason)}</p>
+      <div class="adaptive-progress-bg">
+        <div class="adaptive-progress-fill" style="width: ${pct}%"></div>
+      </div>
+      <span class="stat-sub">Tự động tính bằng hồi quy tuyến tính (khử nhiễu nước &amp; tiêu hóa từng ngày) khi đủ 7 ngày.</span>
+    `;
+    return;
+  }
+
+  if (res.confidence === 'high') {
+    badge.textContent = 'Độ tin cậy cao';
+    badge.classList.add('is-high');
+  } else {
+    badge.textContent = 'Ước tính sơ bộ';
+    badge.classList.add('is-medium');
+  }
+
+  const latestW = getLatestWeight(state, toDateStr());
+  const formulaTdee = latestW ? calculateTDEE(state.profile, latestW.weight) : null;
+  const diffNote =
+    formulaTdee !== null
+      ? `So với công thức (${formulaTdee.toLocaleString('vi-VN')} kcal): <strong>${res.tdee - formulaTdee >= 0 ? '+' : ''}${(res.tdee - formulaTdee).toLocaleString('vi-VN')} kcal</strong>.`
+      : '';
+  const sign = res.ratePerWeek > 0 ? '+' : '';
+
+  body.innerHTML = `
+    <div class="adaptive-main-val">${res.tdee.toLocaleString('vi-VN')} kcal/ngày</div>
+    <div class="adaptive-meta">
+      Ăn TB <strong>${res.avgKcal.toLocaleString('vi-VN')} kcal/ngày</strong> (${res.kcalDaysCount} ngày) •
+      Xu hướng cân: <strong>${sign}${res.ratePerWeek.toFixed(2)} kg/tuần</strong> (${res.weightCount} lần cân / ${res.daysSpan} ngày).
+      ${diffNote ? `<br>${diffNote}` : ''}
+    </div>
+  `;
 }
 
 // ==================== MÀN CÀI ĐẶT ====================
@@ -677,14 +815,16 @@ function updateSettingsPreviews() {
 
   const dailyKcal = Math.max(500, Number($('goalKcal').value) || 2000);
   const targets = calculateMealTargets(dailyKcal);
-  $('mealTargetPreview').innerHTML = MEAL_DEFS.map(
-    (m) => `
+  $('mealTargetPreview').innerHTML = MEAL_DEFS.filter((m) => m.baseKcal > 0)
+    .map(
+      (m) => `
       <div class="meal-preview-pill">
         <span>${m.name}</span>
         <strong>${targets[m.id]}</strong>
       </div>
     `
-  ).join('');
+    )
+    .join('');
 }
 
 function renderCustomFoodsList() {
@@ -719,6 +859,30 @@ function bindEvents() {
 
   // Header theme quick toggle
   $('themeToggleBtn').addEventListener('click', cycleThemeQuick);
+
+  // Xuất ảnh JPEG thống kê ngày
+  const handleExportJpeg = async () => {
+    const day = getDayLog(state, selectedDate);
+    const curTheme = state.preferences.theme || 'system';
+    const isDark =
+      curTheme === 'dark' ||
+      (curTheme === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    try {
+      await exportDaySummaryJpeg({
+        day,
+        dateHeadline: formatDateHeadline(selectedDate),
+        state,
+        foodMap: getFoodLookupMap(),
+        latestWeight: getLatestWeight(state, selectedDate),
+        isDark,
+      });
+      showToast(`Đã xuất ảnh calotrack-${selectedDate}.jpg`);
+    } catch (err) {
+      showToast(err.message || 'Lỗi xuất ảnh JPEG');
+    }
+  };
+  $('exportJpegBtn').addEventListener('click', handleExportJpeg);
+  $('exportJpegHeaderBtn').addEventListener('click', handleExportJpeg);
 
   // Date navigation
   $('prevDayBtn').addEventListener('click', () => {
@@ -839,11 +1003,22 @@ function bindEvents() {
     renderFoodPickerList();
   });
   $('foodCatChips').addEventListener('click', (e) => {
+    if (modalLockedCategory) return;
     const chip = e.target.closest('[data-cat]');
     if (!chip) return;
     modalCategory = chip.dataset.cat;
     renderFoodModalCategories();
     renderFoodPickerList();
+  });
+
+  // Modal Quick Kcal (Ăn vặt) events
+  $('closeQuickKcalModalBtn').addEventListener('click', closeQuickKcalModal);
+  $('quickKcalModalBackdrop').addEventListener('click', (e) => {
+    if (e.target === $('quickKcalModalBackdrop')) closeQuickKcalModal();
+  });
+  $('confirmQuickKcalBtn').addEventListener('click', confirmQuickKcalAdd);
+  $('quickKcalAmount').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') confirmQuickKcalAdd();
   });
   $('foodPickerList').addEventListener('click', (e) => {
     const opt = e.target.closest('[data-pick-food]');

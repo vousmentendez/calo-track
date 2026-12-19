@@ -5,9 +5,10 @@ export const BASE_DAILY_KCAL = 2000;
 export const MEAL_DEFS = [
   { id: 'sang', name: 'Sáng', icon: '🌅', baseKcal: 400 },
   { id: 'trua', name: 'Trưa', icon: '☀️', baseKcal: 575 },
-  { id: 'phuChieu', name: 'Phụ chiều', icon: '🌤️', baseKcal: 150 },
+  { id: 'phuChieu', name: 'Trước tập', icon: '🍌', baseKcal: 150, fixedFoodIds: ['chuoi-tieu', 'sua-dac-viet-tuan'] },
   { id: 'toi', name: 'Tối', icon: '🌙', baseKcal: 575 },
-  { id: 'hoaQua', name: 'Hoa quả', icon: '🍎', baseKcal: 300 },
+  { id: 'hoaQua', name: 'Hoa quả', icon: '🍎', baseKcal: 300, fixedCategory: 'hoa-qua' },
+  { id: 'anVat', name: 'Ăn vặt', icon: '🍪', baseKcal: 0, isQuickKcal: true },
 ];
 
 export const ACTIVITY_LEVELS = [
@@ -28,9 +29,18 @@ export function calcItemKcal(kcalPer100g, grams) {
 }
 
 /**
- * Tính kcal và macro (p, f, c theo gam) cho một món.
+ * Tính kcal và macro (p, f, c theo gam) cho một món (hỗ trợ cả nhập nhanh calo trực tiếp).
  */
 export function calcItemMacros(item, fallbackFood = null) {
+  if (item?.isDirect) {
+    return {
+      kcal: Math.round(Number(item.directKcal) || 0),
+      p: Math.round((Number(item.directP) || 0) * 10) / 10,
+      f: Math.round((Number(item.directF) || 0) * 10) / 10,
+      c: Math.round((Number(item.directC) || 0) * 10) / 10,
+    };
+  }
+
   const g = Number(item?.grams) || 0;
   const kcal100 = Number(item?.kcalPer100g ?? fallbackFood?.kcal) || 0;
   const p100 = Number(item?.pPer100g ?? fallbackFood?.p) || 0;
@@ -71,23 +81,28 @@ export function calculateMacroTargets(dailyTarget) {
 }
 
 /**
- * Tính mục tiêu kcal cho 5 bữa theo tỷ lệ (mục tiêu / 2000).
- * Tổng 5 bữa luôn khớp chính xác với dailyTarget.
+ * Tính mục tiêu kcal cho 5 bữa chính theo tỷ lệ (mục tiêu / 2000).
+ * Bữa Ăn vặt (baseKcal = 0) có mục tiêu 0 (cộng thẳng vào tổng calo ngày).
  */
 export function calculateMealTargets(dailyTarget) {
   const target = Math.max(500, Math.round(Number(dailyTarget) || BASE_DAILY_KCAL));
   const scale = target / BASE_DAILY_KCAL;
   const result = {};
+  const planned = MEAL_DEFS.filter((m) => m.baseKcal > 0);
   let sum = 0;
 
-  MEAL_DEFS.forEach((meal, idx) => {
-    if (idx === MEAL_DEFS.length - 1) {
+  planned.forEach((meal, idx) => {
+    if (idx === planned.length - 1) {
       result[meal.id] = Math.max(0, target - sum);
     } else {
       const val = Math.round(meal.baseKcal * scale);
       result[meal.id] = val;
       sum += val;
     }
+  });
+
+  MEAL_DEFS.filter((m) => m.baseKcal <= 0).forEach((meal) => {
+    result[meal.id] = 0;
   });
 
   return result;
@@ -122,7 +137,10 @@ export function calculateTDEE(profile, weightKg) {
  * Tổng kcal của một bữa.
  */
 export function sumMealKcal(items = []) {
-  return items.reduce((acc, item) => acc + calcItemKcal(item.kcalPer100g, item.grams), 0);
+  return items.reduce(
+    (acc, item) => acc + (item?.isDirect ? Math.round(Number(item.directKcal) || 0) : calcItemKcal(item.kcalPer100g, item.grams)),
+    0
+  );
 }
 
 /**
@@ -256,5 +274,87 @@ export function calculateWeightStats(entries = []) {
     change,
     ratePerWeek,
     daysSpan,
+  };
+}
+
+/**
+ * Tính TDEE thực tế (Adaptive TDEE) từ dữ liệu cân nặng & calo ăn trong 28 ngày gần nhất.
+ * Dùng hồi quy tuyến tính trên cân nặng để khử nhiễu dao động nước/tiêu hóa từng ngày.
+ */
+export function calculateAdaptiveTDEE(daysObj = {}, windowDays = 28) {
+  const allDays = Object.values(daysObj || {})
+    .filter((d) => d && d.date)
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  const weightEntries = allDays
+    .filter((d) => d.weight !== null && d.weight !== undefined && !Number.isNaN(Number(d.weight)) && Number(d.weight) > 0)
+    .map((d) => ({ date: d.date, weight: Number(d.weight) }));
+
+  if (weightEntries.length < 2) {
+    return {
+      ready: false,
+      weightCount: weightEntries.length,
+      kcalDaysCount: 0,
+      daysSpan: 0,
+      reason: 'Cần ít nhất 7 ngày cân nặng và 5 ngày ghi calo để bắt đầu ước tính.',
+    };
+  }
+
+  const latestDate = weightEntries[weightEntries.length - 1].date;
+  const cutoffDate = shiftDateStr(latestDate, -(windowDays - 1));
+  const wWindow = weightEntries.filter((e) => e.date >= cutoffDate);
+
+  const msPerDay = 24 * 60 * 60 * 1000;
+  const t0 = parseDateStr(wWindow[0].date).getTime();
+  const daysSpan = Math.round((parseDateStr(latestDate).getTime() - t0) / msPerDay);
+
+  // Chỉ lấy các ngày trong khoảng có ghi calo thực sự (>= 500 kcal để tránh ngày quên nhập)
+  const kcalDays = allDays
+    .filter((d) => d.date >= wWindow[0].date && d.date <= latestDate)
+    .map((d) => ({ date: d.date, kcal: sumDayKcal(d) }))
+    .filter((d) => d.kcal >= 500);
+
+  if (daysSpan < 6 || wWindow.length < 4 || kcalDays.length < 5) {
+    return {
+      ready: false,
+      weightCount: wWindow.length,
+      kcalDaysCount: kcalDays.length,
+      daysSpan: daysSpan + 1,
+      reason: `Cần tối thiểu 7 ngày theo dõi (≥ 4 lần cân & ≥ 5 ngày ghi calo). Hiện có: ${daysSpan + 1} ngày, ${wWindow.length} lần cân, ${kcalDays.length} ngày ghi calo.`,
+    };
+  }
+
+  // Hồi quy tuyến tính y = a + b*x (x = số ngày kể từ t0, y = cân nặng kg)
+  const pts = wWindow.map((e) => ({
+    x: (parseDateStr(e.date).getTime() - t0) / msPerDay,
+    y: e.weight,
+  }));
+  const n = pts.length;
+  const meanX = pts.reduce((s, p) => s + p.x, 0) / n;
+  const meanY = pts.reduce((s, p) => s + p.y, 0) / n;
+
+  let num = 0;
+  let den = 0;
+  for (const p of pts) {
+    num += (p.x - meanX) * (p.y - meanY);
+    den += (p.x - meanX) * (p.x - meanX);
+  }
+  const slopePerDay = den > 0 ? num / den : 0; // kg/ngày (âm = giảm cân)
+  const ratePerWeek = Number((slopePerDay * 7).toFixed(2));
+
+  const avgKcal = Math.round(kcalDays.reduce((s, d) => s + d.kcal, 0) / kcalDays.length);
+  const dailyDeficit = -slopePerDay * 7700;
+  const rawTdee = Math.round(avgKcal + dailyDeficit);
+  const clampedTdee = Math.max(1000, Math.min(6000, rawTdee));
+
+  return {
+    ready: true,
+    tdee: clampedTdee,
+    avgKcal,
+    ratePerWeek,
+    daysSpan: daysSpan + 1,
+    weightCount: wWindow.length,
+    kcalDaysCount: kcalDays.length,
+    confidence: daysSpan + 1 >= 14 && kcalDays.length >= 10 ? 'high' : 'medium',
   };
 }
