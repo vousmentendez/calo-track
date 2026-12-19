@@ -1309,12 +1309,16 @@ button {
 /* Bottom Sheet Modal (Add Food) */
 .modal-backdrop {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--vvh, 100dvh);
   z-index: 60;
   background: rgba(15, 23, 42, 0.55);
   display: none;
   align-items: flex-end;
   justify-content: center;
+  overflow: hidden;
 }
 
 .modal-backdrop.is-open {
@@ -1324,15 +1328,16 @@ button {
 .modal-sheet {
   width: 100%;
   max-width: 540px;
-  max-height: 88dvh;
+  max-height: calc(var(--vvh, 100dvh) - 12px);
   background: var(--surface);
   border-radius: 22px 22px 0 0;
-  padding: 14px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  padding: 12px 14px calc(12px + env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.25);
-  animation: slideUp 0.2s ease-out;
+  animation: slideUp 0.18s ease-out;
+  overflow: hidden;
 }
 
 @keyframes slideUp {
@@ -1393,14 +1398,15 @@ button {
 }
 
 .food-picker-list {
-  flex: 1;
+  flex: 1 1 auto;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  min-height: 150px;
-  max-height: 36dvh;
+  min-height: 72px;
+  max-height: 44dvh;
   padding-right: 2px;
+  -webkit-overflow-scrolling: touch;
 }
 
 .food-option {

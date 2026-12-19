@@ -10,11 +10,10 @@ export const FOOD_CATEGORIES = [
   { id: 'do-uong', label: 'Đồ uống & Khác' },
 ];
 
-// 4 nguồn tinh bột cho tính năng "Gợi ý tinh bột" (khối lượng đã nấu chín)
+// 3 nguồn tinh bột cho tính năng "Gợi ý tinh bột" (Cơm trắng, Bánh đa khô Vifon, Khoai lang luộc)
 export const CARB_SUGGESTION_OPTIONS = [
   { id: 'com-trang', shortLabel: 'Cơm', name: 'Cơm trắng', kcal: 130, p: 2.7, f: 0.3, c: 28.2, category: 'tinh-bot' },
-  { id: 'bun-tuoi', shortLabel: 'Bún', name: 'Bún tươi', kcal: 110, p: 1.8, f: 0.2, c: 25.0, category: 'tinh-bot' },
-  { id: 'banh-pho', shortLabel: 'Phở', name: 'Bánh phở tươi', kcal: 143, p: 3.2, f: 0.4, c: 31.5, category: 'tinh-bot' },
+  { id: 'banh-da-kho-vifon', shortLabel: 'Bánh đa', name: 'Bánh đa đỏ khô Vifon (khô)', kcal: 357, p: 6.5, f: 0.8, c: 80.0, category: 'tinh-bot' },
   { id: 'khoai-lang', shortLabel: 'Khoai lang', name: 'Khoai lang luộc', kcal: 86, p: 1.6, f: 0.1, c: 20.1, category: 'tinh-bot' },
 ];
 

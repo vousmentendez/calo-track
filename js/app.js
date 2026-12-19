@@ -332,9 +332,13 @@ function renderMealsList(day, dailyTarget) {
         </ul>`
       : `<p class="meal-empty">Chưa có món nào trong bữa ${meal.name.toLowerCase()}.</p>`;
 
-    // Gợi ý tinh bột: hiện khi đã nhập ít nhất 1 món khác trong bữa và còn thiếu >= 15 kcal
+    // Gợi ý tinh bột: chỉ hiện khi bữa đã có món khác, CHƯA có món tinh bột nào, và còn thiếu >= 15 kcal
+    const hasCarbInMeal = items.some((it) => {
+      const fb = it.foodId ? foodMap.get(it.foodId) : null;
+      return fb?.category === 'tinh-bot';
+    });
     let carbHtml = '';
-    if (items.length > 0 && mealRem >= 15) {
+    if (items.length > 0 && !hasCarbInMeal && mealRem >= 15) {
       const suggestion = calculateCarbSuggestion(mealRem, carbOption);
       if (suggestion) {
         const chipsHtml = CARB_SUGGESTION_OPTIONS.map(
@@ -406,7 +410,17 @@ function openFoodModal(mealId) {
   updateFoodKcalPreview();
 
   $('foodModalBackdrop').classList.add('is-open');
-  setTimeout(() => $('foodSearchInput').focus(), 120);
+  syncVisualViewportHeight();
+}
+
+function syncVisualViewportHeight() {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  document.documentElement.style.setProperty('--vvh', `${Math.round(vv.height)}px`);
+  const backdrop = $('foodModalBackdrop');
+  if (backdrop) {
+    backdrop.style.top = `${Math.round(vv.offsetTop)}px`;
+  }
 }
 
 function closeFoodModal() {
@@ -1053,6 +1067,13 @@ function bindEvents() {
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
       if (state.preferences.theme === 'system') applyTheme('system');
     });
+  }
+
+  // Co giãn modal vừa khít phía trên bàn phím ảo trên điện thoại
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncVisualViewportHeight);
+    window.visualViewport.addEventListener('scroll', syncVisualViewportHeight);
+    syncVisualViewportHeight();
   }
 }
 
