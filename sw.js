@@ -1,6 +1,6 @@
-// CaloTrack Service Worker — Offline-first App Shell + Font Caching
+// CaloTrack Service Worker — Offline-first (Network-first cho code để cập nhật tức thì, Cache fallback khi ngoại tuyến)
 
-const CACHE_NAME = 'calotrack-shell-v5';
+const CACHE_NAME = 'calotrack-shell-v6';
 const FONT_CACHE = 'calotrack-fonts-v1';
 
 const APP_SHELL_ASSETS = [
@@ -21,8 +21,18 @@ const APP_SHELL_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL_ASSETS))
+    caches.open(CACHE_NAME).then(async (cache) => {
+      // Bỏ qua HTTP cache trình duyệt khi tải bản mới để luôn nhận file mới nhất
+      await Promise.all(
+        APP_SHELL_ASSETS.map(async (asset) => {
+          const req = new Request(asset, { cache: 'reload' });
+          const resp = await fetch(req);
+          if (resp.ok) await cache.put(asset, resp);
+        })
+      );
+    })
   );
+  self.skipWaiting();
 });
 
 self.addEventListener('message', (event) => {
@@ -76,22 +86,18 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cùng origin: Cache-first, cập nhật nền (offline-first)
+  // Cùng origin: Network-first (tải bản mới ngay khi có mạng, lỗi mạng thì lấy ngay từ cache offline)
   if (url.origin === self.location.origin) {
     event.respondWith(
-      caches.match(request).then((cached) => {
-        const networkFetch = fetch(request)
-          .then((resp) => {
-            if (resp && resp.ok) {
-              const copy = resp.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-            }
-            return resp;
-          })
-          .catch(() => cached || caches.match('./index.html'));
-
-        return cached || networkFetch;
-      })
+      fetch(request, { cache: 'no-cache' })
+        .then((resp) => {
+          if (resp && resp.ok) {
+            const copy = resp.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          }
+          return resp;
+        })
+        .catch(() => caches.match(request).then((c) => c || caches.match('./index.html')))
     );
   }
 });
