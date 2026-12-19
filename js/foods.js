@@ -24,6 +24,7 @@ export const DEFAULT_FOODS = [
   { id: 'com-gao-lut', name: 'Cơm gạo lứt', kcal: 111, p: 2.6, f: 0.9, c: 23.0, category: 'tinh-bot', defaultGrams: 180 },
   { id: 'bun-tuoi', name: 'Bún tươi', kcal: 110, p: 1.8, f: 0.2, c: 25.0, category: 'tinh-bot', defaultGrams: 200 },
   { id: 'banh-pho', name: 'Bánh phở tươi', kcal: 143, p: 3.2, f: 0.4, c: 31.5, category: 'tinh-bot', defaultGrams: 210 },
+  { id: 'banh-da-kho-vifon', name: 'Bánh đa đỏ khô Vifon (khô)', kcal: 357, p: 6.5, f: 0.8, c: 80.0, category: 'tinh-bot', defaultGrams: 70 },
   { id: 'khoai-lang', name: 'Khoai lang luộc', kcal: 86, p: 1.6, f: 0.1, c: 20.1, category: 'tinh-bot', defaultGrams: 130 },
   { id: 'khoai-tay-luoc', name: 'Khoai tây luộc', kcal: 87, p: 1.9, f: 0.1, c: 20.1, category: 'tinh-bot', defaultGrams: 150 },
   { id: 'banh-mi-viet', name: 'Bánh mì trắng', kcal: 265, p: 9.0, f: 3.2, c: 49.0, category: 'tinh-bot', defaultGrams: 80 },

@@ -1,6 +1,6 @@
 // CaloTrack Service Worker — Offline-first App Shell + Font Caching
 
-const CACHE_NAME = 'calotrack-shell-v4';
+const CACHE_NAME = 'calotrack-shell-v5';
 const FONT_CACHE = 'calotrack-fonts-v1';
 
 const APP_SHELL_ASSETS = [
