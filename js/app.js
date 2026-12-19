@@ -1,0 +1,1148 @@
+// CaloTrack — Main PWA Controller
+
+import {
+  ACTIVITY_LEVELS,
+  MEAL_DEFS,
+  calcItemKcal,
+  calcItemMacros,
+  calculateBMR,
+  calculateCarbSuggestion,
+  calculateMacroTargets,
+  calculateMealTargets,
+  calculateTDEE,
+  calculateWeightStats,
+  parseDateStr,
+  shiftDateStr,
+  sumDayKcal,
+  sumDayMacros,
+  sumMealKcal,
+  sumMealMacros,
+  toDateStr,
+} from './calc.js';
+import { renderWeightChart } from './chart.js';
+import { CARB_SUGGESTION_OPTIONS, FOOD_CATEGORIES, normalizeVi } from './foods.js';
+import { extractSheetId, pullFromSheet, pushToSheet } from './sheets.js';
+import {
+  addCustomFood,
+  getAllFoods,
+  getDayLog,
+  getLatestWeight,
+  getWeightEntries,
+  loadState,
+  mergeDaysFromRemote,
+  removeCustomFood,
+  saveState,
+  upsertDayLog,
+} from './storage.js';
+
+const RING_CIRCUMFERENCE = 2 * Math.PI * 58; // 364.4247...
+const WEEKDAYS_VI = ['Chủ Nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
+
+let state = loadState();
+let selectedDate = toDateStr();
+let activeTab = 'today';
+let weightRange = '30';
+
+// Trạng thái modal thêm món
+let modalMealId = null;
+let modalCategory = 'all';
+let modalSearch = '';
+let modalSelectedFood = null;
+
+// Toast timer
+let toastTimer = null;
+
+// ==================== HELPERS ====================
+function $(id) {
+  return document.getElementById(id);
+}
+
+function escapeHtml(str = '') {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function formatDateVi(dateStr) {
+  const [y, m, d] = dateStr.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+function formatDateHeadline(dateStr) {
+  const today = toDateStr();
+  const yesterday = shiftDateStr(today, -1);
+  const tomorrow = shiftDateStr(today, 1);
+  const dt = parseDateStr(dateStr);
+  const weekday = WEEKDAYS_VI[dt.getDay()];
+
+  if (dateStr === today) return { main: 'Hôm nay', sub: `${weekday}, ${formatDateVi(dateStr)}` };
+  if (dateStr === yesterday) return { main: 'Hôm qua', sub: `${weekday}, ${formatDateVi(dateStr)}` };
+  if (dateStr === tomorrow) return { main: 'Ngày mai', sub: `${weekday}, ${formatDateVi(dateStr)}` };
+  return { main: weekday, sub: formatDateVi(dateStr) };
+}
+
+function getFoodLookupMap() {
+  const map = new Map();
+  for (const f of getAllFoods(state)) {
+    map.set(f.id, f);
+  }
+  return map;
+}
+
+function fmtMacro(val) {
+  const n = Number(val) || 0;
+  return n >= 10 || Number.isInteger(n) ? String(Math.round(n)) : n.toFixed(1);
+}
+
+function showToast(msg) {
+  const el = $('toastEl');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add('is-show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('is-show'), 2600);
+}
+
+// ==================== THEME ====================
+function applyTheme(theme) {
+  const valid = ['system', 'light', 'dark'].includes(theme) ? theme : 'system';
+  document.documentElement.setAttribute('data-theme', valid);
+
+  const isDark =
+    valid === 'dark' ||
+    (valid === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) metaTheme.setAttribute('content', isDark ? '#0b1117' : '#059669');
+
+  const btn = $('themeToggleBtn');
+  if (btn) btn.textContent = isDark ? '☀️' : '🌙';
+
+  document.querySelectorAll('#themeSegmented .seg-btn').forEach((b) => {
+    b.classList.toggle('is-active', b.dataset.themeChoice === valid);
+  });
+}
+
+function cycleThemeQuick() {
+  const cur = state.preferences.theme || 'system';
+  const isCurrentlyDark =
+    cur === 'dark' ||
+    (cur === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  const next = isCurrentlyDark ? 'light' : 'dark';
+  state.preferences.theme = next;
+  saveState(state);
+  applyTheme(next);
+  showToast(next === 'dark' ? 'Đã bật chế độ tối' : 'Đã bật chế độ sáng');
+}
+
+// ==================== NAVIGATION ====================
+function switchTab(tab) {
+  activeTab = tab;
+  document.querySelectorAll('.screen').forEach((sec) => {
+    sec.classList.toggle('is-active', sec.id === `screen-${tab}`);
+  });
+  document.querySelectorAll('.nav-tab').forEach((btn) => {
+    btn.classList.toggle('is-active', btn.dataset.tab === tab);
+  });
+
+  if (tab === 'today') renderTodayScreen();
+  if (tab === 'weight') renderWeightScreen();
+  if (tab === 'settings') renderSettingsScreen();
+}
+
+// ==================== MÀN HÔM NAY ====================
+function renderTodayScreen() {
+  const day = getDayLog(state, selectedDate);
+  const todayStr = toDateStr();
+
+  // Date bar
+  const { main, sub } = formatDateHeadline(selectedDate);
+  $('dateLabelMain').textContent = main;
+  $('dateLabelSub').textContent = sub;
+  $('datePickerInput').value = selectedDate;
+  $('jumpTodayBtn').hidden = selectedDate === todayStr;
+
+  // Calories & Ring
+  const targetKcal = Math.max(500, Number(state.goals.dailyKcal) || 2000);
+  const eatenKcal = sumDayKcal(day);
+  const remainingKcal = targetKcal - eatenKcal;
+  const pct = Math.round((eatenKcal / targetKcal) * 100);
+  const clampedRatio = Math.min(1, Math.max(0, eatenKcal / targetKcal));
+
+  const ringEl = $('kcalRingProgress');
+  ringEl.style.strokeDasharray = RING_CIRCUMFERENCE.toFixed(2);
+  ringEl.style.strokeDashoffset = (RING_CIRCUMFERENCE * (1 - clampedRatio)).toFixed(2);
+  ringEl.classList.toggle('is-over', remainingKcal < 0);
+
+  const ringValEl = $('ringRemainingVal');
+  const ringLabelEl = $('ringRemainingLabel');
+  if (remainingKcal >= 0) {
+    ringValEl.textContent = remainingKcal.toLocaleString('vi-VN');
+    ringValEl.classList.remove('is-over');
+    ringLabelEl.textContent = 'kcal còn lại';
+  } else {
+    ringValEl.textContent = `+${Math.abs(remainingKcal).toLocaleString('vi-VN')}`;
+    ringValEl.classList.add('is-over');
+    ringLabelEl.textContent = 'kcal vượt mục tiêu';
+  }
+
+  $('heroTargetVal').textContent = `${targetKcal.toLocaleString('vi-VN')} kcal`;
+  $('heroEatenVal').textContent = `${eatenKcal.toLocaleString('vi-VN')} kcal`;
+  $('heroPctVal').textContent = `${pct}%`;
+
+  // Macro Tracker (Protein 25-35%, Fat 20%, Carb phần còn lại)
+  const foodMap = getFoodLookupMap();
+  const dayMacros = sumDayMacros(day, foodMap);
+  const macroTargets = calculateMacroTargets(targetKcal);
+
+  const pKcalPct = targetKcal > 0 ? Math.round(((dayMacros.p * 4) / targetKcal) * 100) : 0;
+  const fKcalPct = targetKcal > 0 ? Math.round(((dayMacros.f * 9) / targetKcal) * 100) : 0;
+  const cKcalPct = targetKcal > 0 ? Math.round(((dayMacros.c * 4) / targetKcal) * 100) : 0;
+
+  $('macroProteinVal').textContent = `${Math.round(dayMacros.p)}g`;
+  $('macroProteinTarget').textContent = `/ ${macroTargets.proteinMin}–${macroTargets.proteinMax}g`;
+  $('macroProteinPct').textContent = `${pKcalPct}%`;
+  const pBar = $('macroProteinBar');
+  pBar.style.width = `${Math.min(100, Math.round((dayMacros.p / Math.max(1, macroTargets.proteinMax)) * 100))}%`;
+  pBar.classList.toggle('is-over', dayMacros.p > macroTargets.proteinMax * 1.15);
+
+  $('macroFatVal').textContent = `${Math.round(dayMacros.f)}g`;
+  $('macroFatTarget').textContent = `/ ~${macroTargets.fatTarget}g`;
+  $('macroFatPct').textContent = `${fKcalPct}%`;
+  const fBar = $('macroFatBar');
+  fBar.style.width = `${Math.min(100, Math.round((dayMacros.f / Math.max(1, macroTargets.fatTarget)) * 100))}%`;
+  fBar.classList.toggle('is-over', dayMacros.f > macroTargets.fatTarget * 1.15);
+
+  $('macroCarbVal').textContent = `${Math.round(dayMacros.c)}g`;
+  $('macroCarbTarget').textContent = `/ ~${macroTargets.carbTarget}g`;
+  $('macroCarbPct').textContent = `${cKcalPct}%`;
+  const cBar = $('macroCarbBar');
+  cBar.style.width = `${Math.min(100, Math.round((dayMacros.c / Math.max(1, macroTargets.carbMax)) * 100))}%`;
+  cBar.classList.toggle('is-over', dayMacros.c > macroTargets.carbMax * 1.1);
+
+  // TDEE & Thâm hụt
+  const latestW = getLatestWeight(state, selectedDate);
+  const tdee = latestW ? calculateTDEE(state.profile, latestW.weight) : null;
+  const bmr = latestW ? calculateBMR(state.profile, latestW.weight) : null;
+
+  if (tdee !== null) {
+    $('heroTdeeVal').textContent = `${tdee.toLocaleString('vi-VN')} kcal`;
+    $('heroTdeeSub').textContent = `BMR ${bmr.toLocaleString('vi-VN')} • ${latestW.weight.toFixed(1)} kg`;
+
+    const deficit = tdee - eatenKcal;
+    const goalDeficit = tdee - targetKcal;
+    const defValEl = $('heroDeficitVal');
+    const defLabelEl = $('heroDeficitLabel');
+    defValEl.classList.remove('text-good', 'text-danger');
+
+    if (deficit >= 0) {
+      defLabelEl.textContent = 'Thâm hụt hôm nay';
+      defValEl.textContent = `-${deficit.toLocaleString('vi-VN')} kcal`;
+      defValEl.classList.add('text-good');
+    } else {
+      defLabelEl.textContent = 'Dư calo hôm nay';
+      defValEl.textContent = `+${Math.abs(deficit).toLocaleString('vi-VN')} kcal`;
+      defValEl.classList.add('text-danger');
+    }
+    $('heroDeficitSub').textContent =
+      goalDeficit >= 0
+        ? `Mục tiêu thâm hụt: -${goalDeficit.toLocaleString('vi-VN')} kcal`
+        : `Mục tiêu tăng: +${Math.abs(goalDeficit).toLocaleString('vi-VN')} kcal`;
+  } else {
+    $('heroTdeeVal').textContent = '-- kcal';
+    $('heroTdeeSub').textContent = 'Nhập cân nặng để tính TDEE';
+    $('heroDeficitLabel').textContent = 'Thâm hụt hôm nay';
+    $('heroDeficitVal').textContent = '-- kcal';
+    $('heroDeficitVal').classList.remove('text-good', 'text-danger');
+    $('heroDeficitSub').textContent = 'Cần ít nhất 1 lần cân';
+  }
+
+  // Morning weight card
+  const weightInput = $('morningWeightInput');
+  weightInput.value = day.weight !== null ? day.weight : '';
+
+  const allWeights = getWeightEntries(state);
+  const prevWeight = allWeights.filter((e) => e.date < selectedDate).slice(-1)[0] || null;
+  const deltaBadge = $('weightDeltaBadge');
+  if (day.weight !== null && prevWeight) {
+    const diff = Number((day.weight - prevWeight.weight).toFixed(1));
+    const sign = diff > 0 ? '+' : '';
+    deltaBadge.textContent = `${sign}${diff} kg so với ${formatDateVi(prevWeight.date)}`;
+  } else {
+    deltaBadge.textContent = '';
+  }
+
+  if (latestW) {
+    $('latestWeightHint').textContent = `Lần cân gần nhất dùng tính TDEE: ${latestW.weight.toFixed(1)} kg (${formatDateVi(latestW.date)})`;
+  } else {
+    $('latestWeightHint').textContent = 'Chưa có dữ liệu cân nặng. Hãy nhập cân buổi sáng để tính TDEE.';
+  }
+
+  // Water card
+  const waterTarget = Math.max(500, Number(state.goals.waterMl) || 2500);
+  const waterNow = Number(day.waterMl) || 0;
+  const waterPct = Math.min(100, Math.round((waterNow / waterTarget) * 100));
+  $('waterCurrentVal').textContent = waterNow.toLocaleString('vi-VN');
+  $('waterTargetVal').textContent = waterTarget.toLocaleString('vi-VN');
+  $('waterProgressFill').style.width = `${waterPct}%`;
+
+  // 5 Meals
+  renderMealsList(day, targetKcal);
+}
+
+function renderMealsList(day, dailyTarget) {
+  const container = $('mealsContainer');
+  const mealTargets = calculateMealTargets(dailyTarget);
+  const foodMap = getFoodLookupMap();
+  const preferredCarbId = state.preferences.preferredCarbId || 'com-trang';
+  const carbOption =
+    CARB_SUGGESTION_OPTIONS.find((c) => c.id === preferredCarbId) || CARB_SUGGESTION_OPTIONS[0];
+
+  container.innerHTML = MEAL_DEFS.map((meal) => {
+    const items = day.meals[meal.id] || [];
+    const mealTarget = mealTargets[meal.id];
+    const mealMacros = sumMealMacros(items, foodMap);
+    const mealKcal = mealMacros.kcal;
+    const mealRem = mealTarget - mealKcal;
+    const isOver = mealKcal > mealTarget;
+    const barPct = Math.min(100, Math.round((mealKcal / Math.max(1, mealTarget)) * 100));
+
+    const itemsHtml = items.length
+      ? `<ul class="meal-items">
+          ${items
+            .map((it) => {
+              const fb = it.foodId ? foodMap.get(it.foodId) : null;
+              const m = calcItemMacros(it, fb);
+              return `
+                <li class="meal-item">
+                  <div class="meal-item-info">
+                    <div class="meal-item-name">${escapeHtml(it.name)}</div>
+                    <div class="meal-item-meta">${it.grams}g • P ${fmtMacro(m.p)}g · F ${fmtMacro(m.f)}g · C ${fmtMacro(m.c)}g</div>
+                  </div>
+                  <div class="meal-item-right">
+                    <span class="meal-item-kcal">${m.kcal} kcal</span>
+                    <button type="button" class="item-del-btn" data-del-meal="${meal.id}" data-del-id="${escapeHtml(it.id)}" aria-label="Xóa ${escapeHtml(it.name)}">✕</button>
+                  </div>
+                </li>
+              `;
+            })
+            .join('')}
+        </ul>`
+      : `<p class="meal-empty">Chưa có món nào trong bữa ${meal.name.toLowerCase()}.</p>`;
+
+    // Gợi ý tinh bột: hiện khi đã nhập ít nhất 1 món khác trong bữa và còn thiếu >= 15 kcal
+    let carbHtml = '';
+    if (items.length > 0 && mealRem >= 15) {
+      const suggestion = calculateCarbSuggestion(mealRem, carbOption);
+      if (suggestion) {
+        const chipsHtml = CARB_SUGGESTION_OPTIONS.map(
+          (opt) => `
+            <button type="button" class="carb-chip ${opt.id === carbOption.id ? 'is-active' : ''}" data-select-carb="${opt.id}">
+              ${opt.shortLabel}
+            </button>
+          `
+        ).join('');
+
+        carbHtml = `
+          <div class="carb-box">
+            <div class="carb-box-top">
+              <div class="carb-box-text">
+                🍚 <strong>Gợi ý tinh bột:</strong> Thêm <strong>${suggestion.grams}g ${escapeHtml(suggestion.food.name)}</strong> (~${suggestion.kcal} kcal) để đạt đủ ${mealTarget} kcal.
+              </div>
+            </div>
+            <div class="carb-chips">${chipsHtml}</div>
+            <button type="button" class="btn btn-carb btn-full"
+              data-quick-carb-meal="${meal.id}"
+              data-quick-carb-id="${suggestion.food.id}"
+              data-quick-carb-grams="${suggestion.grams}">
+              + Thêm nhanh ${suggestion.grams}g ${escapeHtml(suggestion.food.shortLabel)} (${suggestion.kcal} kcal)
+            </button>
+          </div>
+        `;
+      }
+    }
+
+    return `
+      <div class="card meal-card">
+        <div class="meal-header">
+          <div class="meal-title-wrap">
+            <span class="meal-icon">${meal.icon}</span>
+            <div>
+              <h3 class="meal-name">${meal.name}</h3>
+              <div class="meal-kcal-sub ${isOver ? 'is-over' : ''}">
+                <strong>${mealKcal}</strong> / ${mealTarget} kcal
+              </div>
+              ${items.length ? `<div class="meal-macro-line">P ${fmtMacro(mealMacros.p)}g · F ${fmtMacro(mealMacros.f)}g · C ${fmtMacro(mealMacros.c)}g</div>` : ''}
+            </div>
+          </div>
+          <button type="button" class="meal-add-btn" data-open-meal="${meal.id}">+ Thêm món</button>
+        </div>
+        <div class="meal-bar-bg">
+          <div class="meal-bar-fill ${isOver ? 'is-over' : ''}" style="width: ${barPct}%"></div>
+        </div>
+        ${itemsHtml}
+        ${carbHtml}
+      </div>
+    `;
+  }).join('');
+}
+
+// ==================== MODAL THÊM MÓN ====================
+function openFoodModal(mealId) {
+  modalMealId = mealId;
+  modalCategory = 'all';
+  modalSearch = '';
+  modalSelectedFood = null;
+
+  const mealDef = MEAL_DEFS.find((m) => m.id === mealId);
+  $('foodModalTitle').textContent = `Thêm món — ${mealDef ? mealDef.name : ''}`;
+  $('foodSearchInput').value = '';
+  $('foodGramsInput').value = '100';
+
+  renderFoodModalCategories();
+  renderFoodPickerList();
+  updateFoodKcalPreview();
+
+  $('foodModalBackdrop').classList.add('is-open');
+  setTimeout(() => $('foodSearchInput').focus(), 120);
+}
+
+function closeFoodModal() {
+  $('foodModalBackdrop').classList.remove('is-open');
+  modalMealId = null;
+  modalSelectedFood = null;
+}
+
+function renderFoodModalCategories() {
+  const wrap = $('foodCatChips');
+  wrap.innerHTML = FOOD_CATEGORIES.map(
+    (c) => `
+      <button type="button" class="cat-chip ${c.id === modalCategory ? 'is-active' : ''}" data-cat="${c.id}">
+        ${c.label}
+      </button>
+    `
+  ).join('');
+}
+
+function renderFoodPickerList() {
+  const allFoods = getAllFoods(state);
+  const query = normalizeVi(modalSearch);
+
+  const filtered = allFoods.filter((f) => {
+    if (modalCategory !== 'all' && f.category !== modalCategory) return false;
+    if (query && !normalizeVi(f.name).includes(query)) return false;
+    return true;
+  });
+
+  // Tự chọn món đầu tiên nếu món đang chọn không còn trong kết quả
+  if (!modalSelectedFood || !filtered.some((f) => f.id === modalSelectedFood.id)) {
+    modalSelectedFood = filtered[0] || null;
+    if (modalSelectedFood && modalSelectedFood.defaultGrams) {
+      $('foodGramsInput').value = String(modalSelectedFood.defaultGrams);
+    }
+  }
+
+  const listEl = $('foodPickerList');
+  if (!filtered.length) {
+    listEl.innerHTML = `<p class="meal-empty" style="text-align:center; padding: 18px 8px;">Không tìm thấy món phù hợp. Bạn có thể tạo món mới trong mục Cài đặt.</p>`;
+  } else {
+    listEl.innerHTML = filtered
+      .map(
+        (f) => `
+        <button type="button" class="food-option ${modalSelectedFood?.id === f.id ? 'is-selected' : ''}" data-pick-food="${escapeHtml(f.id)}">
+          <span class="food-option-name">${f.isCustom ? '⭐ ' : ''}${escapeHtml(f.name)}</span>
+          <span class="food-option-kcal">${f.kcal} kcal/100g</span>
+        </button>
+      `
+      )
+      .join('');
+  }
+
+  updateFoodKcalPreview();
+}
+
+function updateFoodKcalPreview() {
+  const grams = Number($('foodGramsInput').value) || 0;
+  if (modalSelectedFood && grams > 0) {
+    const m = calcItemMacros({
+      grams,
+      kcalPer100g: modalSelectedFood.kcal,
+      pPer100g: modalSelectedFood.p || 0,
+      fPer100g: modalSelectedFood.f || 0,
+      cPer100g: modalSelectedFood.c || 0,
+    });
+    $('foodKcalPreview').textContent = `${m.kcal} kcal`;
+    $('foodMacroPreview').textContent = `P ${fmtMacro(m.p)} · F ${fmtMacro(m.f)} · C ${fmtMacro(m.c)}g`;
+  } else {
+    $('foodKcalPreview').textContent = '0 kcal';
+    $('foodMacroPreview').textContent = 'P 0 · F 0 · C 0g';
+  }
+  $('confirmAddFoodBtn').disabled = !modalSelectedFood || grams <= 0;
+}
+
+function confirmAddFood() {
+  if (!modalMealId || !modalSelectedFood) return;
+  const grams = Math.round(Number($('foodGramsInput').value));
+  if (!grams || grams <= 0) {
+    showToast('Vui lòng nhập số gam hợp lệ');
+    return;
+  }
+
+  addItemToMeal(modalMealId, modalSelectedFood, grams);
+  closeFoodModal();
+}
+
+function addItemToMeal(mealId, food, grams) {
+  upsertDayLog(state, selectedDate, (day) => {
+    const list = Array.isArray(day.meals[mealId]) ? [...day.meals[mealId]] : [];
+    list.push({
+      id: `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      foodId: food.id,
+      name: food.name,
+      kcalPer100g: Number(food.kcal),
+      pPer100g: Number(food.p) || 0,
+      fPer100g: Number(food.f) || 0,
+      cPer100g: Number(food.c) || 0,
+      grams: Number(grams),
+    });
+    return {
+      ...day,
+      meals: { ...day.meals, [mealId]: list },
+    };
+  });
+
+  renderTodayScreen();
+  const kcal = calcItemKcal(food.kcal, grams);
+  showToast(`Đã thêm ${grams}g ${food.name} (${kcal} kcal)`);
+}
+
+// ==================== MÀN CÂN NẶNG ====================
+function renderWeightScreen() {
+  const allEntries = getWeightEntries(state);
+  let filtered = allEntries;
+
+  if (weightRange !== 'all') {
+    const daysNum = Number(weightRange);
+    const cutoff = shiftDateStr(toDateStr(), -(daysNum - 1));
+    filtered = allEntries.filter((e) => e.date >= cutoff);
+  }
+
+  // Pills active
+  document.querySelectorAll('#weightRangePills .range-pill').forEach((p) => {
+    p.classList.toggle('is-active', p.dataset.range === weightRange);
+  });
+
+  // Stats
+  const stats = calculateWeightStats(filtered);
+  if (stats.count > 0) {
+    $('statStartWeight').textContent = `${stats.start.weight.toFixed(1)} kg`;
+    $('statStartDate').textContent = formatDateVi(stats.start.date);
+
+    $('statCurrentWeight').textContent = `${stats.current.weight.toFixed(1)} kg`;
+    $('statCurrentDate').textContent = formatDateVi(stats.current.date);
+
+    const changeEl = $('statChangeWeight');
+    changeEl.classList.remove('text-good', 'text-danger');
+    if (stats.count >= 2) {
+      const sign = stats.change > 0 ? '+' : '';
+      changeEl.textContent = `${sign}${stats.change.toFixed(1)} kg`;
+      if (stats.change < 0) changeEl.classList.add('text-good');
+      if (stats.change > 0) changeEl.classList.add('text-danger');
+      $('statChangeSub').textContent = `Sau ${stats.daysSpan} ngày`;
+    } else {
+      changeEl.textContent = '0.0 kg';
+      $('statChangeSub').textContent = 'Cần ≥ 2 lần cân';
+    }
+
+    const rateEl = $('statRateWeight');
+    rateEl.classList.remove('text-good', 'text-danger');
+    if (stats.ratePerWeek !== null) {
+      const sign = stats.ratePerWeek > 0 ? '+' : '';
+      rateEl.textContent = `${sign}${stats.ratePerWeek.toFixed(2)}`;
+      if (stats.ratePerWeek < 0) rateEl.classList.add('text-good');
+      if (stats.ratePerWeek > 0) rateEl.classList.add('text-danger');
+    } else {
+      rateEl.textContent = '--';
+    }
+  } else {
+    $('statStartWeight').textContent = '--';
+    $('statStartDate').textContent = 'Chưa có dữ liệu';
+    $('statCurrentWeight').textContent = '--';
+    $('statCurrentDate').textContent = 'Chưa có dữ liệu';
+    $('statChangeWeight').textContent = '--';
+    $('statChangeWeight').classList.remove('text-good', 'text-danger');
+    $('statChangeSub').textContent = 'Trong khoảng chọn';
+    $('statRateWeight').textContent = '--';
+    $('statRateWeight').classList.remove('text-good', 'text-danger');
+  }
+
+  // Chart
+  renderWeightChart($('weightChartContainer'), filtered);
+
+  // History list (newest first, up to 30 items)
+  const histEl = $('weightHistoryList');
+  const recent = [...filtered].reverse().slice(0, 30);
+  if (!recent.length) {
+    histEl.innerHTML = `<li class="meal-empty">Chưa có bản ghi cân nặng nào trong khoảng thời gian này.</li>`;
+  } else {
+    histEl.innerHTML = recent
+      .map(
+        (e) => `
+        <li class="history-item">
+          <span class="history-date">${formatDateVi(e.date)}</span>
+          <div style="display:flex; align-items:center; gap:10px;">
+            <span class="history-val">${e.weight.toFixed(1)} kg</span>
+            <button type="button" class="btn btn-secondary btn-sm" data-jump-date="${e.date}">Xem ngày</button>
+          </div>
+        </li>
+      `
+      )
+      .join('');
+  }
+}
+
+// ==================== MÀN CÀI ĐẶT ====================
+function renderSettingsScreen() {
+  // Gender
+  document.querySelectorAll('#genderSegmented .seg-btn').forEach((b) => {
+    b.classList.toggle('is-active', b.dataset.gender === state.profile.gender);
+  });
+
+  $('profileAge').value = state.profile.age ?? 28;
+  $('profileHeight').value = state.profile.height ?? 170;
+
+  // Activity options
+  const actSel = $('profileActivity');
+  if (!actSel.options.length) {
+    actSel.innerHTML = ACTIVITY_LEVELS.map(
+      (a) => `<option value="${a.value}">${a.label}</option>`
+    ).join('');
+  }
+  actSel.value = String(state.profile.activityFactor || 1.375);
+
+  // Goals
+  $('goalKcal').value = state.goals.dailyKcal || 2000;
+  $('goalWater').value = state.goals.waterMl || 2500;
+
+  updateSettingsPreviews();
+
+  // Theme
+  applyTheme(state.preferences.theme || 'system');
+
+  // Custom foods
+  renderCustomFoodsList();
+
+  // Google Sheets
+  $('sheetClientId').value = state.sheets.clientId || '';
+  $('sheetIdInput').value = state.sheets.sheetId || '';
+  if (state.sheets.lastSyncAt) {
+    const dt = new Date(state.sheets.lastSyncAt);
+    const timeStr = dt.toLocaleString('vi-VN');
+    const actionLabel = state.sheets.lastSyncAction === 'push' ? 'Đẩy lên Sheet' : 'Tải từ Sheet';
+    $('syncStatusBox').innerHTML = `Lần đồng bộ gần nhất: <strong>${actionLabel}</strong> lúc ${timeStr}.`;
+  }
+}
+
+function updateSettingsPreviews() {
+  const tempProfile = {
+    gender: document.querySelector('#genderSegmented .seg-btn.is-active')?.dataset.gender || state.profile.gender,
+    age: Number($('profileAge').value) || state.profile.age,
+    height: Number($('profileHeight').value) || state.profile.height,
+    activityFactor: Number($('profileActivity').value) || state.profile.activityFactor,
+  };
+  const latestW = getLatestWeight(state, toDateStr());
+  if (latestW) {
+    const bmr = calculateBMR(tempProfile, latestW.weight);
+    const tdee = calculateTDEE(tempProfile, latestW.weight);
+    $('profileTdeePreview').textContent = `Ước tính với ${latestW.weight.toFixed(1)} kg: BMR = ${bmr} kcal • TDEE = ${tdee} kcal/ngày.`;
+  } else {
+    $('profileTdeePreview').textContent = 'Công thức Mifflin-St Jeor • Hãy nhập cân nặng ở màn "Hôm nay" để tính BMR & TDEE.';
+  }
+
+  const dailyKcal = Math.max(500, Number($('goalKcal').value) || 2000);
+  const targets = calculateMealTargets(dailyKcal);
+  $('mealTargetPreview').innerHTML = MEAL_DEFS.map(
+    (m) => `
+      <div class="meal-preview-pill">
+        <span>${m.name}</span>
+        <strong>${targets[m.id]}</strong>
+      </div>
+    `
+  ).join('');
+}
+
+function renderCustomFoodsList() {
+  const listEl = $('customFoodList');
+  const items = state.customFoods || [];
+  if (!items.length) {
+    listEl.innerHTML = `<li class="meal-empty">Chưa có món tự tạo nào.</li>`;
+    return;
+  }
+
+  listEl.innerHTML = items
+    .map(
+      (f) => `
+      <li class="custom-food-item">
+        <div>
+          <div class="meal-item-name">${escapeHtml(f.name)}</div>
+          <div class="meal-item-meta">${f.kcal} kcal/100g • P ${fmtMacro(f.p || 0)}g · F ${fmtMacro(f.f || 0)}g · C ${fmtMacro(f.c || 0)}g</div>
+        </div>
+        <button type="button" class="btn btn-danger-soft btn-sm" data-del-custom="${escapeHtml(f.id)}">Xóa</button>
+      </li>
+    `
+    )
+    .join('');
+}
+
+// ==================== EVENT LISTENERS ====================
+function bindEvents() {
+  // Bottom nav
+  document.querySelectorAll('.nav-tab').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+
+  // Header theme quick toggle
+  $('themeToggleBtn').addEventListener('click', cycleThemeQuick);
+
+  // Date navigation
+  $('prevDayBtn').addEventListener('click', () => {
+    selectedDate = shiftDateStr(selectedDate, -1);
+    renderTodayScreen();
+  });
+  $('nextDayBtn').addEventListener('click', () => {
+    selectedDate = shiftDateStr(selectedDate, 1);
+    renderTodayScreen();
+  });
+  $('jumpTodayBtn').addEventListener('click', () => {
+    selectedDate = toDateStr();
+    renderTodayScreen();
+  });
+  $('datePickerInput').addEventListener('change', (e) => {
+    if (e.target.value) {
+      selectedDate = e.target.value;
+      renderTodayScreen();
+    }
+  });
+
+  // Morning weight save
+  const saveMorningWeight = () => {
+    const raw = $('morningWeightInput').value.trim();
+    if (raw === '') {
+      upsertDayLog(state, selectedDate, (day) => ({ ...day, weight: null }));
+      renderTodayScreen();
+      showToast('Đã xóa cân nặng ngày này');
+      return;
+    }
+    const val = Number(raw);
+    if (Number.isNaN(val) || val < 20 || val > 300) {
+      showToast('Vui lòng nhập cân nặng hợp lệ (20–300 kg)');
+      return;
+    }
+    const rounded = Math.round(val * 10) / 10;
+    upsertDayLog(state, selectedDate, (day) => ({ ...day, weight: rounded }));
+    renderTodayScreen();
+    showToast(`Đã lưu cân nặng ${rounded.toFixed(1)} kg`);
+  };
+  $('saveWeightBtn').addEventListener('click', saveMorningWeight);
+  $('morningWeightInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') saveMorningWeight();
+  });
+
+  // Water buttons
+  document.querySelectorAll('[data-add-water]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const add = Number(btn.dataset.addWater) || 0;
+      upsertDayLog(state, selectedDate, (day) => ({
+        ...day,
+        waterMl: (Number(day.waterMl) || 0) + add,
+      }));
+      renderTodayScreen();
+      showToast(`+${add} ml nước`);
+    });
+  });
+
+  $('undoWaterBtn').addEventListener('click', () => {
+    upsertDayLog(state, selectedDate, (day) => ({
+      ...day,
+      waterMl: Math.max(0, (Number(day.waterMl) || 0) - 250),
+    }));
+    renderTodayScreen();
+  });
+
+  // Meals delegation (Add food, Delete item, Switch carb type, Quick add carb)
+  $('mealsContainer').addEventListener('click', (e) => {
+    const openBtn = e.target.closest('[data-open-meal]');
+    if (openBtn) {
+      openFoodModal(openBtn.dataset.openMeal);
+      return;
+    }
+
+    const delBtn = e.target.closest('[data-del-meal]');
+    if (delBtn) {
+      const mealId = delBtn.dataset.delMeal;
+      const itemId = delBtn.dataset.delId;
+      upsertDayLog(state, selectedDate, (day) => ({
+        ...day,
+        meals: {
+          ...day.meals,
+          [mealId]: (day.meals[mealId] || []).filter((it) => it.id !== itemId),
+        },
+      }));
+      renderTodayScreen();
+      showToast('Đã xóa món');
+      return;
+    }
+
+    const carbChip = e.target.closest('[data-select-carb]');
+    if (carbChip) {
+      state.preferences.preferredCarbId = carbChip.dataset.selectCarb;
+      saveState(state);
+      renderTodayScreen();
+      return;
+    }
+
+    const quickCarbBtn = e.target.closest('[data-quick-carb-meal]');
+    if (quickCarbBtn) {
+      const mealId = quickCarbBtn.dataset.quickCarbMeal;
+      const carbId = quickCarbBtn.dataset.quickCarbId;
+      const grams = Number(quickCarbBtn.dataset.quickCarbGrams);
+      const carb = CARB_SUGGESTION_OPTIONS.find((c) => c.id === carbId);
+      if (carb && grams > 0) {
+        addItemToMeal(mealId, carb, grams);
+      }
+    }
+  });
+
+  // Modal Add Food events
+  $('closeFoodModalBtn').addEventListener('click', closeFoodModal);
+  $('foodModalBackdrop').addEventListener('click', (e) => {
+    if (e.target === $('foodModalBackdrop')) closeFoodModal();
+  });
+  $('foodSearchInput').addEventListener('input', (e) => {
+    modalSearch = e.target.value;
+    renderFoodPickerList();
+  });
+  $('foodCatChips').addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-cat]');
+    if (!chip) return;
+    modalCategory = chip.dataset.cat;
+    renderFoodModalCategories();
+    renderFoodPickerList();
+  });
+  $('foodPickerList').addEventListener('click', (e) => {
+    const opt = e.target.closest('[data-pick-food]');
+    if (!opt) return;
+    const food = getAllFoods(state).find((f) => f.id === opt.dataset.pickFood);
+    if (!food) return;
+    modalSelectedFood = food;
+    if (food.defaultGrams) $('foodGramsInput').value = String(food.defaultGrams);
+    renderFoodPickerList();
+  });
+  document.querySelectorAll('.gram-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      $('foodGramsInput').value = chip.dataset.grams;
+      updateFoodKcalPreview();
+    });
+  });
+  $('foodGramsInput').addEventListener('input', updateFoodKcalPreview);
+  $('foodGramsInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') confirmAddFood();
+  });
+  $('confirmAddFoodBtn').addEventListener('click', confirmAddFood);
+
+  // Weight range pills & history jump
+  $('weightRangePills').addEventListener('click', (e) => {
+    const pill = e.target.closest('[data-range]');
+    if (!pill) return;
+    weightRange = pill.dataset.range;
+    renderWeightScreen();
+  });
+  $('weightHistoryList').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-jump-date]');
+    if (!btn) return;
+    selectedDate = btn.dataset.jumpDate;
+    switchTab('today');
+  });
+
+  // Settings: Profile & Goals
+  $('genderSegmented').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-gender]');
+    if (!btn) return;
+    document.querySelectorAll('#genderSegmented .seg-btn').forEach((b) => {
+      b.classList.toggle('is-active', b === btn);
+    });
+    updateSettingsPreviews();
+  });
+  ['profileAge', 'profileHeight', 'profileActivity', 'goalKcal'].forEach((id) => {
+    $(id).addEventListener('input', updateSettingsPreviews);
+    $(id).addEventListener('change', updateSettingsPreviews);
+  });
+
+  $('saveProfileGoalsBtn').addEventListener('click', () => {
+    const gender = document.querySelector('#genderSegmented .seg-btn.is-active')?.dataset.gender || 'male';
+    const age = Math.max(10, Math.min(110, Math.round(Number($('profileAge').value) || 28)));
+    const height = Math.max(100, Math.min(240, Number($('profileHeight').value) || 170));
+    const activityFactor = Number($('profileActivity').value) || 1.375;
+    const dailyKcal = Math.max(800, Math.min(6000, Math.round(Number($('goalKcal').value) || 2000)));
+    const waterMl = Math.max(500, Math.min(8000, Math.round(Number($('goalWater').value) || 2500)));
+
+    state.profile = { gender, age, height, activityFactor };
+    state.goals = { dailyKcal, waterMl };
+    saveState(state);
+    renderSettingsScreen();
+    showToast('Đã lưu hồ sơ & mục tiêu');
+  });
+
+  // Settings: Theme segmented
+  $('themeSegmented').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-theme-choice]');
+    if (!btn) return;
+    state.preferences.theme = btn.dataset.themeChoice;
+    saveState(state);
+    applyTheme(state.preferences.theme);
+  });
+
+  // Settings: Custom Foods
+  $('addCustomFoodBtn').addEventListener('click', () => {
+    const name = $('customFoodName').value.trim();
+    const kcal = Number($('customFoodKcal').value);
+    const p = Number($('customFoodP').value) || 0;
+    const f = Number($('customFoodF').value) || 0;
+    const c = Number($('customFoodC').value) || 0;
+    if (!name || !kcal || kcal <= 0) {
+      showToast('Nhập tên món và kcal/100g hợp lệ');
+      return;
+    }
+    addCustomFood(state, { name, kcal, p, f, c });
+    $('customFoodName').value = '';
+    $('customFoodKcal').value = '';
+    $('customFoodP').value = '';
+    $('customFoodF').value = '';
+    $('customFoodC').value = '';
+    renderCustomFoodsList();
+    showToast(`Đã thêm món "${name}"`);
+  });
+
+  $('customFoodList').addEventListener('click', (e) => {
+    const delBtn = e.target.closest('[data-del-custom]');
+    if (!delBtn) return;
+    removeCustomFood(state, delBtn.dataset.delCustom);
+    renderCustomFoodsList();
+    showToast('Đã xóa món tự tạo');
+  });
+
+  // Settings: Google Sheets config & sync
+  const saveSheetInputs = () => {
+    const clientId = $('sheetClientId').value.trim();
+    const sheetId = extractSheetId($('sheetIdInput').value);
+    state.sheets.clientId = clientId;
+    state.sheets.sheetId = sheetId;
+    $('sheetIdInput').value = sheetId;
+    saveState(state);
+  };
+
+  $('saveSheetConfigBtn').addEventListener('click', () => {
+    saveSheetInputs();
+    showToast('Đã lưu cấu hình Google Sheet');
+  });
+
+  $('pushSheetBtn').addEventListener('click', async () => {
+    saveSheetInputs();
+    const btn = $('pushSheetBtn');
+    const statusBox = $('syncStatusBox');
+    btn.disabled = true;
+    statusBox.textContent = 'Đang kết nối Google Sheets và đẩy dữ liệu...';
+    try {
+      const { rowCount } = await pushToSheet(state);
+      state.sheets.lastSyncAt = new Date().toISOString();
+      state.sheets.lastSyncAction = 'push';
+      saveState(state);
+      statusBox.innerHTML = `✅ Đã đẩy thành công <strong>${rowCount} ngày</strong> lên tab <strong>NhatKy</strong>.`;
+      showToast(`Đã đẩy ${rowCount} ngày lên Sheet`);
+    } catch (err) {
+      statusBox.textContent = `❌ ${err.message}`;
+      showToast('Đồng bộ thất bại');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('pullSheetBtn').addEventListener('click', async () => {
+    saveSheetInputs();
+    const btn = $('pullSheetBtn');
+    const statusBox = $('syncStatusBox');
+    btn.disabled = true;
+    statusBox.textContent = 'Đang tải dữ liệu từ tab NhatKy...';
+    try {
+      const { remoteDays } = await pullFromSheet(state);
+      const merged = mergeDaysFromRemote(state, remoteDays);
+      state.sheets.lastSyncAt = new Date().toISOString();
+      state.sheets.lastSyncAction = 'pull';
+      saveState(state);
+      statusBox.innerHTML = `✅ Đã tải và khôi phục <strong>${merged} ngày</strong> từ tab <strong>NhatKy</strong>.`;
+      showToast(`Đã tải ${merged} ngày từ Sheet`);
+      renderTodayScreen();
+    } catch (err) {
+      statusBox.textContent = `❌ ${err.message}`;
+      showToast('Tải từ Sheet thất bại');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // Local JSON Backup
+  $('exportJsonBtn').addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `calotrack-backup-${toDateStr()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Đã xuất file sao lưu JSON');
+  });
+
+  $('importJsonBtn').addEventListener('click', () => $('importJsonFile').click());
+  $('importJsonFile').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      if (!parsed || typeof parsed !== 'object' || !parsed.days) {
+        throw new Error('File JSON không đúng định dạng CaloTrack.');
+      }
+      state = {
+        ...state,
+        ...parsed,
+        profile: { ...state.profile, ...(parsed.profile || {}) },
+        goals: { ...state.goals, ...(parsed.goals || {}) },
+        preferences: { ...state.preferences, ...(parsed.preferences || {}) },
+        sheets: { ...state.sheets, ...(parsed.sheets || {}) },
+        customFoods: Array.isArray(parsed.customFoods) ? parsed.customFoods : state.customFoods,
+        days: { ...state.days, ...(parsed.days || {}) },
+      };
+      saveState(state);
+      applyTheme(state.preferences.theme);
+      renderSettingsScreen();
+      renderTodayScreen();
+      showToast('Đã khôi phục dữ liệu từ JSON');
+    } catch (err) {
+      showToast(err.message || 'Lỗi đọc file JSON');
+    } finally {
+      e.target.value = '';
+    }
+  });
+
+  // Online / Offline indicator
+  const updateOnlineBadge = () => {
+    const badge = $('offlineBadge');
+    if (!badge) return;
+    badge.textContent = navigator.onLine
+      ? 'Offline-first • Đang trực tuyến'
+      : 'Chế độ ngoại tuyến • Đã lưu cục bộ';
+  };
+  window.addEventListener('online', updateOnlineBadge);
+  window.addEventListener('offline', updateOnlineBadge);
+  updateOnlineBadge();
+
+  // Theo dõi thay đổi dark mode hệ thống
+  if (window.matchMedia) {
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+      if (state.preferences.theme === 'system') applyTheme('system');
+    });
+  }
+}
+
+// ==================== SERVICE WORKER & AUTO UPDATE ====================
+let swRegistration = null;
+let waitingWorker = null;
+let refreshingOnUpdate = false;
+
+function showUpdateBanner(worker) {
+  waitingWorker = worker;
+  const banner = $('updateBanner');
+  if (banner) banner.hidden = false;
+}
+
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+
+  const applyBtn = $('applyUpdateBtn');
+  if (applyBtn) {
+    applyBtn.addEventListener('click', () => {
+      if (waitingWorker) {
+        waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+      } else {
+        window.location.reload();
+      }
+    });
+  }
+
+  const checkBtn = $('checkUpdateBtn');
+  if (checkBtn) {
+    checkBtn.addEventListener('click', async () => {
+      if (!navigator.onLine) {
+        showToast('Đang ngoại tuyến — cần kết nối mạng để kiểm tra');
+        return;
+      }
+      if (!swRegistration) {
+        showToast('Ứng dụng đang ở bản mới nhất');
+        return;
+      }
+      checkBtn.disabled = true;
+      try {
+        await swRegistration.update();
+        if (swRegistration.waiting) {
+          showUpdateBanner(swRegistration.waiting);
+          showToast('Đã tìm thấy bản cập nhật mới!');
+        } else if (swRegistration.installing) {
+          showToast('Đang tải bản cập nhật mới...');
+        } else {
+          showToast('Bạn đang dùng bản mới nhất');
+        }
+      } catch {
+        showToast('Không thể kiểm tra cập nhật lúc này');
+      } finally {
+        checkBtn.disabled = false;
+      }
+    });
+  }
+
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (refreshingOnUpdate) return;
+    refreshingOnUpdate = true;
+    window.location.reload();
+  });
+
+  window.addEventListener('load', async () => {
+    try {
+      const reg = await navigator.serviceWorker.register('./sw.js');
+      swRegistration = reg;
+
+      if (reg.waiting && navigator.serviceWorker.controller) {
+        showUpdateBanner(reg.waiting);
+      }
+
+      reg.addEventListener('updatefound', () => {
+        const newWorker = reg.installing;
+        if (!newWorker) return;
+        newWorker.addEventListener('statechange', () => {
+          if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+            showUpdateBanner(newWorker);
+          }
+        });
+      });
+    } catch (err) {
+      console.warn('Không thể đăng ký Service Worker:', err);
+    }
+  });
+}
+
+// ==================== INIT ====================
+applyTheme(state.preferences.theme || 'system');
+bindEvents();
+renderTodayScreen();
+registerServiceWorker();

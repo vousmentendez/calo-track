@@ -1,0 +1,284 @@
+// Đồng bộ Google Sheet bằng Google Identity Services (OAuth Token Client) + Sheets API v4
+
+import { MEAL_DEFS, sumDayMacros, sumMealKcal } from './calc.js';
+import { createEmptyDay, getAllFoods, hasDayData } from './storage.js';
+
+const SHEET_TAB = 'NhatKy';
+const SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
+const API_BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
+
+const HEADER_ROW = [
+  'Ngay',
+  'CanNang',
+  'Nuoc_ml',
+  'Tong_kcal',
+  'Protein_g',
+  'Fat_g',
+  'Carb_g',
+  'Sang_kcal',
+  'Trua_kcal',
+  'PhuChieu_kcal',
+  'Toi_kcal',
+  'HoaQua_kcal',
+  'DuLieu_JSON',
+];
+
+let tokenClient = null;
+let cachedClientId = '';
+let accessToken = null;
+let tokenExpiresAt = 0;
+
+/**
+ * Trích xuất Sheet ID từ chuỗi ID thuần hoặc URL Google Sheets.
+ */
+export function extractSheetId(input = '') {
+  const trimmed = String(input).trim();
+  if (!trimmed) return '';
+  const match = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+  return match ? match[1] : trimmed;
+}
+
+/**
+ * Xin OAuth access token bằng Google Identity Services.
+ */
+function requestAccessToken(clientId, forceConsent = false) {
+  return new Promise((resolve, reject) => {
+    if (!navigator.onLine) {
+      reject(new Error('Bạn đang ngoại tuyến. Hãy kết nối mạng để đồng bộ Google Sheet.'));
+      return;
+    }
+    if (!window.google?.accounts?.oauth2) {
+      reject(new Error('Chưa tải được Google Identity Services. Kiểm tra kết nối mạng và tải lại trang.'));
+      return;
+    }
+    if (!clientId) {
+      reject(new Error('Vui lòng nhập Google OAuth Client ID trong Cài đặt.'));
+      return;
+    }
+
+    // Dùng lại token còn hạn nếu cùng Client ID
+    if (!forceConsent && accessToken && cachedClientId === clientId && Date.now() < tokenExpiresAt - 60_000) {
+      resolve(accessToken);
+      return;
+    }
+
+    const callback = (resp) => {
+      if (resp.error) {
+        reject(new Error(`Lỗi đăng nhập Google: ${resp.error_description || resp.error}`));
+        return;
+      }
+      accessToken = resp.access_token;
+      const expiresIn = Number(resp.expires_in) || 3500;
+      tokenExpiresAt = Date.now() + expiresIn * 1000;
+      resolve(accessToken);
+    };
+
+    if (!tokenClient || cachedClientId !== clientId) {
+      cachedClientId = clientId;
+      tokenClient = window.google.accounts.oauth2.initTokenClient({
+        client_id: clientId,
+        scope: SHEETS_SCOPE,
+        callback,
+      });
+    } else {
+      tokenClient.callback = callback;
+    }
+
+    tokenClient.requestAccessToken({ prompt: forceConsent ? 'consent' : '' });
+  });
+}
+
+async function sheetsFetch(url, token, options = {}) {
+  const res = await fetch(url, {
+    ...options,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      ...(options.headers || {}),
+    },
+  });
+
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    try {
+      const errJson = await res.json();
+      if (errJson?.error?.message) detail = errJson.error.message;
+    } catch {
+      // ignore json parse failure
+    }
+    const err = new Error(detail);
+    err.status = res.status;
+    throw err;
+  }
+
+  return res.json();
+}
+
+/**
+ * Đảm bảo tab "NhatKy" tồn tại; nếu chưa có thì tự động tạo.
+ */
+async function ensureNhatKyTab(sheetId, token) {
+  const metaUrl = `${API_BASE}/${encodeURIComponent(sheetId)}?fields=sheets.properties.title`;
+  const meta = await sheetsFetch(metaUrl, token);
+  const exists = (meta.sheets || []).some((s) => s?.properties?.title === SHEET_TAB);
+
+  if (!exists) {
+    const batchUrl = `${API_BASE}/${encodeURIComponent(sheetId)}:batchUpdate`;
+    await sheetsFetch(batchUrl, token, {
+      method: 'POST',
+      body: JSON.stringify({
+        requests: [
+          {
+            addSheet: {
+              properties: {
+                title: SHEET_TAB,
+                gridProperties: { frozenRowCount: 1 },
+              },
+            },
+          },
+        ],
+      }),
+    });
+  }
+}
+
+/**
+ * Chuyển đổi 1 ngày thành 1 dòng 13 cột (có Protein_g, Fat_g, Carb_g) cho tab NhatKy.
+ */
+function dayToRow(dayLog, foodMap) {
+  const sang = sumMealKcal(dayLog.meals?.sang || []);
+  const trua = sumMealKcal(dayLog.meals?.trua || []);
+  const phuChieu = sumMealKcal(dayLog.meals?.phuChieu || []);
+  const toi = sumMealKcal(dayLog.meals?.toi || []);
+  const hoaQua = sumMealKcal(dayLog.meals?.hoaQua || []);
+  const macros = sumDayMacros(dayLog, foodMap);
+
+  return [
+    dayLog.date,
+    dayLog.weight !== null && dayLog.weight !== undefined ? Number(dayLog.weight) : '',
+    Number(dayLog.waterMl) || 0,
+    macros.kcal,
+    macros.p,
+    macros.f,
+    macros.c,
+    sang,
+    trua,
+    phuChieu,
+    toi,
+    hoaQua,
+    JSON.stringify(dayLog),
+  ];
+}
+
+/**
+ * Đẩy toàn bộ dữ liệu nhật ký local lên tab "NhatKy".
+ */
+export async function pushToSheet(state) {
+  const clientId = String(state.sheets?.clientId || '').trim();
+  const sheetId = extractSheetId(state.sheets?.sheetId || '');
+  if (!sheetId) {
+    throw new Error('Vui lòng nhập Google Sheet ID trong Cài đặt.');
+  }
+
+  let token = await requestAccessToken(clientId);
+
+  const runPush = async (tok) => {
+    await ensureNhatKyTab(sheetId, tok);
+
+    const foodMap = new Map(getAllFoods(state).map((f) => [f.id, f]));
+    const days = Object.values(state.days || {})
+      .filter((d) => hasDayData(d))
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    const values = [HEADER_ROW, ...days.map((d) => dayToRow(d, foodMap))];
+
+    // Xóa nội dung cũ trước để không còn dòng thừa
+    const clearUrl = `${API_BASE}/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(`${SHEET_TAB}!A:M`)}:clear`;
+    await sheetsFetch(clearUrl, tok, { method: 'POST', body: '{}' });
+
+    const range = `${SHEET_TAB}!A1:M${values.length}`;
+    const updateUrl = `${API_BASE}/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(range)}?valueInputOption=RAW`;
+    await sheetsFetch(updateUrl, tok, {
+      method: 'PUT',
+      body: JSON.stringify({ range, majorDimension: 'ROWS', values }),
+    });
+
+    return { rowCount: days.length };
+  };
+
+  try {
+    return await runPush(token);
+  } catch (err) {
+    if (err.status === 401) {
+      accessToken = null;
+      token = await requestAccessToken(clientId, true);
+      return await runPush(token);
+    }
+    throw err;
+  }
+}
+
+/**
+ * Tải dữ liệu từ tab "NhatKy" về để khôi phục.
+ */
+export async function pullFromSheet(state) {
+  const clientId = String(state.sheets?.clientId || '').trim();
+  const sheetId = extractSheetId(state.sheets?.sheetId || '');
+  if (!sheetId) {
+    throw new Error('Vui lòng nhập Google Sheet ID trong Cài đặt.');
+  }
+
+  let token = await requestAccessToken(clientId);
+
+  const runPull = async (tok) => {
+    await ensureNhatKyTab(sheetId, tok);
+
+    const range = `${SHEET_TAB}!A2:M`;
+    const getUrl = `${API_BASE}/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(range)}`;
+    const data = await sheetsFetch(getUrl, tok);
+    const rows = Array.isArray(data.values) ? data.values : [];
+
+    const remoteDays = [];
+    for (const row of rows) {
+      const dateStr = String(row[0] || '').trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) continue;
+
+      // Hỗ trợ cả định dạng mới (cột M / index 12) và định dạng cũ (cột J / index 9)
+      const jsonCol = row[12] || row[9];
+      if (jsonCol) {
+        try {
+          const parsed = JSON.parse(jsonCol);
+          if (parsed && typeof parsed === 'object') {
+            parsed.date = dateStr;
+            remoteDays.push(parsed);
+            continue;
+          }
+        } catch {
+          // fallback đọc từ các cột phẳng
+        }
+      }
+
+      const fallback = createEmptyDay(dateStr);
+      const weightNum = Number(row[1]);
+      fallback.weight = !Number.isNaN(weightNum) && weightNum > 0 ? weightNum : null;
+      fallback.waterMl = Number(row[2]) || 0;
+      MEAL_DEFS.forEach((m) => {
+        fallback.meals[m.id] = [];
+      });
+      remoteDays.push(fallback);
+    }
+
+    return { remoteDays };
+  };
+
+  try {
+    return await runPull(token);
+  } catch (err) {
+    if (err.status === 401) {
+      accessToken = null;
+      token = await requestAccessToken(clientId, true);
+      return await runPull(token);
+    }
+    throw err;
+  }
+}

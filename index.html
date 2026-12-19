@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="system">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#059669" />
+  <meta name="description" content="CaloTrack — Ứng dụng PWA tiếng Việt theo dõi calo, cân nặng, nước uống và gợi ý tinh bột offline-first." />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="CaloTrack" />
+
+  <title>CaloTrack — Theo dõi Calo &amp; Cân nặng</title>
+
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="./css/styles.css" />
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="top-header">
+      <div class="brand">
+        <img src="./icons/icon-192.png" alt="CaloTrack" class="brand-logo" />
+        <div>
+          <h1 class="brand-title">CaloTrack</h1>
+          <span class="brand-sub" id="offlineBadge">Offline-first • Lưu cục bộ</span>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button type="button" class="icon-btn" id="themeToggleBtn" aria-label="Chuyển chế độ sáng/tối" title="Chuyển sáng/tối">🌓</button>
+      </div>
+    </header>
+
+    <!-- Banner thông báo có bản cập nhật mới -->
+    <div class="update-banner" id="updateBanner" hidden>
+      <span>✨ Có bản cập nhật mới</span>
+      <button type="button" class="btn btn-primary btn-sm" id="applyUpdateBtn">Cập nhật ngay</button>
+    </div>
+
+    <main class="main-content">
+      <!-- ==================== MÀN HÔM NAY ==================== -->
+      <section class="screen is-active" id="screen-today" aria-label="Hôm nay">
+        <!-- Thanh chọn ngày -->
+        <div class="date-bar">
+          <button type="button" class="date-nav-btn" id="prevDayBtn" aria-label="Ngày trước">‹</button>
+          <div class="date-center">
+            <div class="date-display-btn">
+              <span class="date-label-main" id="dateLabelMain">Hôm nay</span>
+              <span class="date-label-sub" id="dateLabelSub">--/--/----</span>
+            </div>
+            <input type="date" id="datePickerInput" class="date-input-hidden" aria-label="Chọn ngày" />
+          </div>
+          <button type="button" class="today-pill" id="jumpTodayBtn" hidden>Hôm nay</button>
+          <button type="button" class="date-nav-btn" id="nextDayBtn" aria-label="Ngày sau">›</button>
+        </div>
+
+        <!-- Vòng tròn kcal & TDEE -->
+        <div class="card hero-card">
+          <div class="hero-top">
+            <div class="ring-wrap">
+              <svg class="ring-svg" viewBox="0 0 140 140" aria-hidden="true">
+                <circle class="ring-track" cx="70" cy="70" r="58" />
+                <circle class="ring-progress" id="kcalRingProgress" cx="70" cy="70" r="58"
+                  stroke-dasharray="364.42" stroke-dashoffset="364.42" />
+              </svg>
+              <div class="ring-center">
+                <span class="ring-value" id="ringRemainingVal">2000</span>
+                <span class="ring-label" id="ringRemainingLabel">kcal còn lại</span>
+              </div>
+            </div>
+
+            <div class="hero-metrics">
+              <div class="metric-row">
+                <span class="metric-name">Mục tiêu</span>
+                <span class="metric-val" id="heroTargetVal">2000 kcal</span>
+              </div>
+              <div class="metric-row">
+                <span class="metric-name">Đã ăn</span>
+                <span class="metric-val" id="heroEatenVal">0 kcal</span>
+              </div>
+              <div class="metric-row">
+                <span class="metric-name">Tiến độ</span>
+                <span class="metric-val" id="heroPctVal">0%</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="macro-strip" id="macroStrip" aria-label="Theo dõi Protein, Chất béo, Tinh bột">
+            <div class="macro-item">
+              <div class="macro-head">
+                <span class="macro-name">Protein</span>
+                <span class="macro-pct" id="macroProteinPct">0%</span>
+              </div>
+              <div class="macro-val"><strong id="macroProteinVal">0g</strong><span class="macro-target" id="macroProteinTarget">/ 125–175g</span></div>
+              <div class="macro-bar-bg">
+                <div class="macro-bar-zone" id="macroProteinZone" style="left: 71.4%; width: 28.6%;"></div>
+                <div class="macro-bar-fill macro-protein" id="macroProteinBar" style="width: 0%"></div>
+              </div>
+              <span class="macro-sub">25%–35%</span>
+            </div>
+
+            <div class="macro-item">
+              <div class="macro-head">
+                <span class="macro-name">Chất béo</span>
+                <span class="macro-pct" id="macroFatPct">0%</span>
+              </div>
+              <div class="macro-val"><strong id="macroFatVal">0g</strong><span class="macro-target" id="macroFatTarget">/ ~44g</span></div>
+              <div class="macro-bar-bg">
+                <div class="macro-bar-fill macro-fat" id="macroFatBar" style="width: 0%"></div>
+              </div>
+              <span class="macro-sub">20%</span>
+            </div>
+
+            <div class="macro-item">
+              <div class="macro-head">
+                <span class="macro-name">Tinh bột</span>
+                <span class="macro-pct" id="macroCarbPct">0%</span>
+              </div>
+              <div class="macro-val"><strong id="macroCarbVal">0g</strong><span class="macro-target" id="macroCarbTarget">/ ~250g</span></div>
+              <div class="macro-bar-bg">
+                <div class="macro-bar-fill macro-carb" id="macroCarbBar" style="width: 0%"></div>
+              </div>
+              <span class="macro-sub">Phần còn lại</span>
+            </div>
+          </div>
+
+          <div class="tdee-strip">
+            <div class="tdee-box">
+              <span class="tdee-box-label">TDEE ước tính</span>
+              <strong class="tdee-box-val" id="heroTdeeVal">-- kcal</strong>
+              <span class="tdee-box-sub" id="heroTdeeSub">Nhập cân nặng để tính</span>
+            </div>
+            <div class="tdee-box">
+              <span class="tdee-box-label" id="heroDeficitLabel">Thâm hụt hôm nay</span>
+              <strong class="tdee-box-val" id="heroDeficitVal">-- kcal</strong>
+              <span class="tdee-box-sub" id="heroDeficitSub">So với TDEE</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Cân nặng buổi sáng -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">⚖️ Cân nặng buổi sáng</h2>
+            <span class="meal-kcal-sub" id="weightDeltaBadge"></span>
+          </div>
+          <div class="weight-input-row">
+            <div class="input-with-unit">
+              <input type="number" id="morningWeightInput" inputmode="decimal" step="0.1" min="20" max="300" placeholder="VD: 68.5" aria-label="Cân nặng buổi sáng (kg)" />
+              <span class="unit-tag">kg</span>
+            </div>
+            <button type="button" class="btn btn-primary" id="saveWeightBtn">Lưu</button>
+          </div>
+          <div class="weight-hint">
+            <span id="latestWeightHint">Chưa có dữ liệu cân nặng</span>
+          </div>
+        </div>
+
+        <!-- Theo dõi nước uống -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">💧 Nước uống</h2>
+            <span class="meal-kcal-sub"><strong id="waterCurrentVal">0</strong> / <span id="waterTargetVal">2500</span> ml</span>
+          </div>
+          <div class="water-progress-bg">
+            <div class="water-progress-fill" id="waterProgressFill" style="width: 0%"></div>
+          </div>
+          <div class="water-actions">
+            <button type="button" class="btn btn-water" data-add-water="250">+250 ml</button>
+            <button type="button" class="btn btn-water" data-add-water="500">+500 ml</button>
+            <button type="button" class="btn btn-secondary" id="undoWaterBtn" aria-label="Trừ 250 ml" title="Trừ 250 ml">−250</button>
+          </div>
+        </div>
+
+        <!-- 5 bữa ăn -->
+        <div class="section-heading">Nhật ký 5 bữa ăn</div>
+        <div id="mealsContainer" class="quick-row"></div>
+      </section>
+
+      <!-- ==================== MÀN CÂN NẶNG ==================== -->
+      <section class="screen" id="screen-weight" aria-label="Cân nặng">
+        <div class="stats-grid">
+          <div class="stat-card">
+            <span class="stat-label">Cân bắt đầu</span>
+            <strong class="stat-value" id="statStartWeight">--</strong>
+            <span class="stat-sub" id="statStartDate">Chưa có dữ liệu</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Hiện tại</span>
+            <strong class="stat-value" id="statCurrentWeight">--</strong>
+            <span class="stat-sub" id="statCurrentDate">Chưa có dữ liệu</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Thay đổi</span>
+            <strong class="stat-value" id="statChangeWeight">--</strong>
+            <span class="stat-sub" id="statChangeSub">Trong khoảng chọn</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Tốc độ</span>
+            <strong class="stat-value" id="statRateWeight">--</strong>
+            <span class="stat-sub">kg / tuần</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">📈 Đồ thị cân nặng</h2>
+          </div>
+          <div class="range-pills" id="weightRangePills">
+            <button type="button" class="range-pill" data-range="7">7 ngày</button>
+            <button type="button" class="range-pill is-active" data-range="30">30 ngày</button>
+            <button type="button" class="range-pill" data-range="90">90 ngày</button>
+            <button type="button" class="range-pill" data-range="all">Tất cả</button>
+          </div>
+          <div id="weightChartContainer" style="margin-top: 12px;"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">🗓️ Lịch sử cân nặng</h2>
+          </div>
+          <ul class="history-list" id="weightHistoryList"></ul>
+        </div>
+      </section>
+
+      <!-- ==================== MÀN CÀI ĐẶT ==================== -->
+      <section class="screen" id="screen-settings" aria-label="Cài đặt">
+        <!-- Hồ sơ cá nhân -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">👤 Hồ sơ &amp; TDEE</h2>
+          </div>
+          <div class="form-grid">
+            <div class="form-group full">
+              <label class="form-label">Giới tính</label>
+              <div class="segmented" id="genderSegmented">
+                <button type="button" class="seg-btn is-active" data-gender="male">Nam</button>
+                <button type="button" class="seg-btn" data-gender="female">Nữ</button>
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="profileAge">Tuổi</label>
+              <input type="number" id="profileAge" class="form-input" inputmode="numeric" min="10" max="110" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="profileHeight">Chiều cao (cm)</label>
+              <input type="number" id="profileHeight" class="form-input" inputmode="decimal" min="100" max="240" />
+            </div>
+            <div class="form-group full">
+              <label class="form-label" for="profileActivity">Mức vận động</label>
+              <select id="profileActivity" class="form-select"></select>
+            </div>
+          </div>
+          <p class="helper-text" id="profileTdeePreview">
+            Công thức Mifflin-St Jeor • Cân nặng tự động lấy từ lần cân gần nhất.
+          </p>
+        </div>
+
+        <!-- Mục tiêu hàng ngày -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">🎯 Mục tiêu mỗi ngày</h2>
+          </div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label" for="goalKcal">Mục tiêu Calo (kcal)</label>
+              <input type="number" id="goalKcal" class="form-input" inputmode="numeric" min="800" max="6000" step="50" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="goalWater">Mục tiêu Nước (ml)</label>
+              <input type="number" id="goalWater" class="form-input" inputmode="numeric" min="500" max="8000" step="100" />
+            </div>
+          </div>
+          <div class="meal-preview-grid" id="mealTargetPreview"></div>
+          <button type="button" class="btn btn-primary btn-full" id="saveProfileGoalsBtn" style="margin-top: 12px;">Lưu hồ sơ &amp; mục tiêu</button>
+        </div>
+
+        <!-- Giao diện -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">🎨 Giao diện</h2>
+          </div>
+          <div class="segmented segmented-3" id="themeSegmented">
+            <button type="button" class="seg-btn" data-theme-choice="system">Hệ thống</button>
+            <button type="button" class="seg-btn" data-theme-choice="light">Sáng</button>
+            <button type="button" class="seg-btn" data-theme-choice="dark">Tối</button>
+          </div>
+        </div>
+
+        <!-- Món ăn tự tạo -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">🍲 Món tự tạo (kcal / 100g)</h2>
+          </div>
+          <div class="form-grid">
+            <div class="form-group full">
+              <label class="form-label" for="customFoodName">Tên món</label>
+              <input type="text" id="customFoodName" class="form-input" placeholder="VD: Bún bò Huế (tự nấu)" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="customFoodKcal">Kcal / 100g</label>
+              <input type="number" id="customFoodKcal" class="form-input" inputmode="numeric" min="1" max="1000" placeholder="VD: 145" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="customFoodP">Protein (g/100g)</label>
+              <input type="number" id="customFoodP" class="form-input" inputmode="decimal" step="0.1" min="0" max="100" placeholder="Tùy chọn" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="customFoodF">Chất béo (g/100g)</label>
+              <input type="number" id="customFoodF" class="form-input" inputmode="decimal" step="0.1" min="0" max="100" placeholder="Tùy chọn" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="customFoodC">Tinh bột (g/100g)</label>
+              <input type="number" id="customFoodC" class="form-input" inputmode="decimal" step="0.1" min="0" max="100" placeholder="Tùy chọn" />
+            </div>
+            <div class="form-group full">
+              <button type="button" class="btn btn-primary btn-full" id="addCustomFoodBtn">+ Thêm món tự tạo</button>
+            </div>
+          </div>
+          <ul class="custom-food-list" id="customFoodList"></ul>
+        </div>
+
+        <!-- Đồng bộ Google Sheet -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">☁️ Đồng bộ Google Sheet</h2>
+          </div>
+          <div class="form-grid">
+            <div class="form-group full">
+              <label class="form-label" for="sheetClientId">Google OAuth Client ID</label>
+              <input type="text" id="sheetClientId" class="form-input" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off" />
+            </div>
+            <div class="form-group full">
+              <label class="form-label" for="sheetIdInput">Google Sheet ID (hoặc dán URL Sheet)</label>
+              <input type="text" id="sheetIdInput" class="form-input" placeholder="1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs..." autocomplete="off" />
+            </div>
+          </div>
+          <button type="button" class="btn btn-secondary btn-full" id="saveSheetConfigBtn" style="margin-top: 10px;">Lưu cấu hình Sheet</button>
+
+          <div class="sync-actions">
+            <button type="button" class="btn btn-primary" id="pushSheetBtn">⬆️ Đẩy lên Sheet</button>
+            <button type="button" class="btn btn-secondary" id="pullSheetBtn">⬇️ Tải từ Sheet</button>
+          </div>
+          <div class="sync-status" id="syncStatusBox">
+            Tab <strong>NhatKy</strong> sẽ tự động được tạo nếu chưa có. Mỗi ngày 1 dòng gồm cân nặng, nước, kcal từng bữa và cột JSON để khôi phục.
+          </div>
+        </div>
+
+        <!-- Sao lưu JSON cục bộ -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">💾 Sao lưu &amp; Phiên bản</h2>
+          </div>
+          <div class="sync-actions" style="margin-top: 0;">
+            <button type="button" class="btn btn-secondary" id="exportJsonBtn">Xuất JSON</button>
+            <button type="button" class="btn btn-secondary" id="importJsonBtn">Nhập JSON</button>
+            <input type="file" id="importJsonFile" accept="application/json" hidden />
+          </div>
+          <button type="button" class="btn btn-secondary btn-full" id="checkUpdateBtn" style="margin-top: 10px;">🔄 Kiểm tra bản cập nhật</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Thanh điều hướng dưới cùng -->
+  <nav class="bottom-nav" aria-label="Điều hướng chính">
+    <div class="bottom-nav-inner">
+      <button type="button" class="nav-tab is-active" data-tab="today">
+        <span class="nav-tab-icon">🍽️</span>
+        <span>Hôm nay</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="weight">
+        <span class="nav-tab-icon">📈</span>
+        <span>Cân nặng</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="settings">
+        <span class="nav-tab-icon">⚙️</span>
+        <span>Cài đặt</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- Modal thêm món (Bottom Sheet) -->
+  <div class="modal-backdrop" id="foodModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="foodModalTitle">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3 class="modal-title" id="foodModalTitle">Thêm món</h3>
+        <button type="button" class="icon-btn" id="closeFoodModalBtn" aria-label="Đóng">✕</button>
+      </div>
+
+      <input type="search" id="foodSearchInput" class="form-input" placeholder="Tìm món ăn (VD: ức gà, cơm, trứng)..." autocomplete="off" />
+
+      <div class="cat-chips" id="foodCatChips"></div>
+
+      <div class="food-picker-list" id="foodPickerList"></div>
+
+      <div class="grams-panel">
+        <div class="quick-grams">
+          <button type="button" class="gram-chip" data-grams="50">50g</button>
+          <button type="button" class="gram-chip" data-grams="100">100g</button>
+          <button type="button" class="gram-chip" data-grams="150">150g</button>
+          <button type="button" class="gram-chip" data-grams="200">200g</button>
+          <button type="button" class="gram-chip" data-grams="250">250g</button>
+        </div>
+        <div class="grams-submit-row">
+          <div class="input-with-unit">
+            <input type="number" id="foodGramsInput" inputmode="decimal" min="1" max="5000" value="100" aria-label="Số gam" />
+            <span class="unit-tag">g</span>
+          </div>
+          <div class="preview-stack">
+            <span class="kcal-preview-badge" id="foodKcalPreview">0 kcal</span>
+            <span class="macro-preview-sub" id="foodMacroPreview">P 0 · F 0 · C 0g</span>
+          </div>
+          <button type="button" class="btn btn-primary" id="confirmAddFoodBtn">Thêm</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast thông báo -->
+  <div class="toast" id="toastEl" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+# Không đẩy file dữ liệu USDA gốc (8.9 MB) lên GitHub Pages
+FoodData/
+
+# Hệ thống & trình soạn thảo
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
