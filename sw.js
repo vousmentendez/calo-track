@@ -1,6 +1,6 @@
 // CaloTrack Service Worker — Offline-first (Network-first cho code để cập nhật tức thì, Cache fallback khi ngoại tuyến)
 
-const CACHE_NAME = 'calotrack-shell-v11';
+const CACHE_NAME = 'calotrack-shell-v12';
 const FONT_CACHE = 'calotrack-fonts-v1';
 
 const APP_SHELL_ASSETS = [

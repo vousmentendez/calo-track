@@ -33,6 +33,7 @@
         </div>
       </div>
       <div class="header-actions">
+        <button type="button" class="icon-btn" id="openMealPlanBtn" aria-label="Xem thực đơn mẫu" title="Xem thực đơn mẫu">📋</button>
         <button type="button" class="icon-btn" id="exportJpegHeaderBtn" aria-label="Xuất ảnh JPEG thống kê ngày" title="Xuất ảnh JPEG ngày này">📸</button>
         <button type="button" class="icon-btn" id="themeToggleBtn" aria-label="Chuyển chế độ sáng/tối" title="Chuyển sáng/tối">🌓</button>
       </div>
@@ -468,6 +469,74 @@
       </div>
 
       <button type="button" class="btn btn-primary btn-full" id="confirmQuickKcalBtn">+ Thêm vào Ăn vặt</button>
+    </div>
+  </div>
+
+  <!-- Modal tham khảo Thực đơn mẫu -->
+  <div class="modal-backdrop" id="mealPlanModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="mealPlanModalTitle">
+    <div class="modal-sheet meal-plan-sheet">
+      <div class="modal-header">
+        <h3 class="modal-title" id="mealPlanModalTitle">📋 Thực đơn tham khảo</h3>
+        <button type="button" class="icon-btn" id="closeMealPlanModalBtn" aria-label="Đóng">✕</button>
+      </div>
+
+      <div class="plan-scroll">
+        <div class="plan-banner">
+          <strong>Mục tiêu: 2.000 kcal/ngày</strong>
+          <span>Protein 25–35% (125–175g) • Béo 20% (~44g) • Tinh bột: phần còn lại</span>
+        </div>
+
+        <div class="plan-group">
+          <div class="plan-group-head">
+            <span>🌅 Sáng</span>
+            <strong>400 kcal</strong>
+          </div>
+          <ul class="plan-list">
+            <li><span class="plan-num">1</span><div><strong>Phở gà:</strong> 220g bánh phở chín + 100g ức gà + 5g dầu phi hành <em>(~401 kcal)</em></div></li>
+            <li><span class="plan-num">2</span><div><strong>Khoai lang + trứng:</strong> 200g trứng gà luộc (4 quả) + 130g khoai lang luộc <em>(~401 kcal)</em></div></li>
+            <li><span class="plan-num">3</span><div><strong>Phở bò:</strong> 210g bánh phở chín + 100g bò tái/chín + 5g dầu phi hành <em>(~400 kcal)</em></div></li>
+            <li><span class="plan-num">4</span><div><strong>Bún tôm:</strong> 230g bún chín + 130g tôm bóc vỏ + 4g dầu phi hành <em>(~401 kcal)</em></div></li>
+          </ul>
+        </div>
+
+        <div class="plan-group">
+          <div class="plan-group-head">
+            <span>☀️ Trưa &amp; 🌙 Tối (chọn 1/bữa)</span>
+            <strong>575 kcal / bữa</strong>
+          </div>
+          <ul class="plan-list">
+            <li><span class="plan-num">1</span><div><strong>Ức gà:</strong> 180g cơm trắng + 220g ức gà (xào/nướng) + 6g dầu <em>(~570 kcal)</em></div></li>
+            <li><span class="plan-num">2</span><div><strong>Thịt heo nạc:</strong> 200g cơm trắng + 210g thịt heo nạc (luộc/kho/xào) + 2g dầu <em>(~569 kcal)</em></div></li>
+            <li><span class="plan-num">3</span><div><strong>Thịt bò nạc:</strong> 150g cơm trắng + 240g thịt bò nạc (xào/tái/hầm) + 6g dầu <em>(~578 kcal)</em></div></li>
+            <li><span class="plan-num">4</span><div><strong>Cá:</strong> 150g cơm trắng + 300g cá (áp chảo/hấp) + 6g dầu <em>(~573 kcal)</em></div></li>
+          </ul>
+        </div>
+
+        <div class="plan-group">
+          <div class="plan-group-head">
+            <span>🍌 Trước tập</span>
+            <strong>150 kcal</strong>
+          </div>
+          <p class="plan-single">200g chuối <em>(~151 kcal)</em></p>
+        </div>
+
+        <div class="plan-group">
+          <div class="plan-group-head">
+            <span>🍎 Hoa quả trong ngày</span>
+            <strong>300 kcal</strong>
+          </div>
+          <p class="plan-single">500g hoa quả <em>(ưu tiên loại chua nhiều vitamin C, ít đường: ổi, cam, táo, bưởi, thanh long…)</em></p>
+        </div>
+
+        <div class="plan-note">
+          <strong>📌 Ghi chú cân đo:</strong>
+          <ul>
+            <li><strong>Cơm, bún, bánh phở, khoai lang:</strong> cân theo khối lượng <strong>đã nấu chín</strong>.</li>
+            <li><strong>Thịt, cá, tôm, ức gà:</strong> cân theo khối lượng <strong>sống</strong> trước khi chế biến (trừ trứng luộc).</li>
+            <li>Đong dầu bằng thìa. Nếu 2–3 tuần không giảm cân, giảm tinh bột trước, giữ nguyên lượng đạm.</li>
+          </ul>
+        </div>
+      </div>
     </div>
   </div>
 

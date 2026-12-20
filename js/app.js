@@ -492,7 +492,7 @@ function syncVisualViewportHeight() {
   if (!vv) return;
   document.documentElement.style.setProperty('--vvh', `${Math.round(vv.height)}px`);
   const topPx = `${Math.round(vv.offsetTop)}px`;
-  ['foodModalBackdrop', 'quickKcalModalBackdrop'].forEach((id) => {
+  ['foodModalBackdrop', 'quickKcalModalBackdrop', 'mealPlanModalBackdrop'].forEach((id) => {
     const el = $(id);
     if (el) el.style.top = topPx;
   });
@@ -859,6 +859,20 @@ function bindEvents() {
 
   // Header theme quick toggle
   $('themeToggleBtn').addEventListener('click', cycleThemeQuick);
+
+  // Modal Thực đơn tham khảo
+  const openMealPlanModal = () => {
+    $('mealPlanModalBackdrop').classList.add('is-open');
+    syncVisualViewportHeight();
+  };
+  const closeMealPlanModal = () => {
+    $('mealPlanModalBackdrop').classList.remove('is-open');
+  };
+  $('openMealPlanBtn').addEventListener('click', openMealPlanModal);
+  $('closeMealPlanModalBtn').addEventListener('click', closeMealPlanModal);
+  $('mealPlanModalBackdrop').addEventListener('click', (e) => {
+    if (e.target === $('mealPlanModalBackdrop')) closeMealPlanModal();
+  });
 
   // Xuất ảnh JPEG thống kê ngày
   const handleExportJpeg = async () => {
