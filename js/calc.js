@@ -215,6 +215,39 @@ export function calculateCarbSuggestion(remainingKcal, carbOption) {
 }
 
 /**
+ * Gợi ý số gam Dầu ăn theo nguồn đạm đã có trong bữa (đối chiếu Thực Đơn của bạn):
+ * - Sáng: ức gà / bò = 5g, tôm / mực = 4g
+ * - Trưa & Tối: thịt heo = 2g, ức gà / bò / cá / tôm = 6g
+ */
+export function getSuggestedOilGrams(mealId, mealItems = []) {
+  const ids = mealItems.map((it) => it.foodId || '');
+  const has = (list) => ids.some((id) => list.includes(id));
+
+  const porkIds = ['thit-heo-than-song', 'thit-heo-nac-song', 'thit-ba-chi-song'];
+  const chickenIds = ['uc-ga-song', 'dui-ga-song'];
+  const beefIds = ['thit-bo-nac-song', 'thit-bo-xay-song'];
+  const fishIds = ['ca-ro-phi-song', 'ca-basa-song', 'ca-hoi-song'];
+  const shrimpIds = ['tom-song', 'muc-song'];
+
+  if (mealId === 'sang') {
+    if (has(shrimpIds)) return { grams: 4, reason: 'Bữa sáng với Tôm/Mực → gợi ý 4g dầu' };
+    if (has(chickenIds)) return { grams: 5, reason: 'Bữa sáng với Ức gà → gợi ý 5g dầu' };
+    if (has(beefIds)) return { grams: 5, reason: 'Bữa sáng với Thịt bò → gợi ý 5g dầu' };
+    if (has(porkIds)) return { grams: 2, reason: 'Thịt heo nạc → gợi ý 2g dầu' };
+    return { grams: 5, reason: 'Mặc định bữa sáng → gợi ý 5g dầu' };
+  }
+
+  // Trưa, Tối & các bữa khác
+  if (has(porkIds)) return { grams: 2, reason: 'Thịt heo nạc → gợi ý 2g dầu (theo Thực đơn)' };
+  if (has(chickenIds)) return { grams: 6, reason: 'Ức gà → gợi ý 6g dầu (theo Thực đơn)' };
+  if (has(beefIds)) return { grams: 6, reason: 'Thịt bò → gợi ý 6g dầu (theo Thực đơn)' };
+  if (has(fishIds)) return { grams: 6, reason: 'Cá phi lê → gợi ý 6g dầu (theo Thực đơn)' };
+  if (has(shrimpIds)) return { grams: 6, reason: 'Tôm/Mực → gợi ý 6g dầu' };
+
+  return { grams: 6, reason: 'Mặc định Trưa/Tối → gợi ý 6g dầu' };
+}
+
+/**
  * Parse chuỗi YYYY-MM-DD thành Date (giờ địa phương, 00:00).
  */
 export function parseDateStr(dateStr) {

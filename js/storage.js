@@ -43,6 +43,7 @@ export function createDefaultState() {
       lastSyncAction: null,
     },
     customFoods: [],
+    recentFoodIds: [],
     days: {},
   };
 }
@@ -65,6 +66,7 @@ export function loadState() {
         sheetId: parsed.sheets?.sheetId || def.sheets.sheetId,
       },
       customFoods: Array.isArray(parsed.customFoods) ? parsed.customFoods : [],
+      recentFoodIds: Array.isArray(parsed.recentFoodIds) ? parsed.recentFoodIds : [],
       days: parsed.days && typeof parsed.days === 'object' ? parsed.days : {},
     };
   } catch (err) {
@@ -175,6 +177,16 @@ export function addCustomFood(state, { name, kcal, p = 0, f = 0, c = 0 }) {
   state.customFoods = [item, ...(state.customFoods || [])];
   saveState(state);
   return item;
+}
+
+/**
+ * Ghi nhận món vừa chọn lên đầu danh sách "Gần đây" (giữ tối đa 40 món gần nhất).
+ */
+export function recordRecentFood(state, foodId) {
+  if (!foodId) return;
+  const current = Array.isArray(state.recentFoodIds) ? state.recentFoodIds : [];
+  state.recentFoodIds = [foodId, ...current.filter((id) => id !== foodId)].slice(0, 40);
+  saveState(state);
 }
 
 /**

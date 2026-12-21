@@ -1,13 +1,12 @@
 // Danh sách món ăn Việt Nam & nguyên liệu sống chuẩn USDA Foundation (kcal, p, f, c trên 100g)
 
 export const FOOD_CATEGORIES = [
-  { id: 'all', label: 'Tất cả' },
-  { id: 'custom', label: 'Tự tạo' },
-  { id: 'tinh-bot', label: 'Tinh bột' },
+  { id: 'recent', label: 'Gần đây' },
   { id: 'dam', label: 'Đạm' },
+  { id: 'tinh-bot', label: 'Tinh bột' },
+  { id: 'do-uong', label: 'Đồ uống' },
   { id: 'rau-cu', label: 'Rau củ' },
-  { id: 'hoa-qua', label: 'Hoa quả' },
-  { id: 'do-uong', label: 'Đồ uống & Khác' },
+  { id: 'custom', label: 'Tự tạo' },
 ];
 
 // 3 nguồn tinh bột cho tính năng "Gợi ý tinh bột" (Cơm trắng, Bánh đa khô Vifon, Khoai lang luộc)
@@ -54,6 +53,8 @@ export const DEFAULT_FOODS = [
   { id: 'whey-protein', name: 'Whey Protein (bột)', kcal: 380, p: 76.0, f: 4.5, c: 9.0, category: 'dam', defaultGrams: 30 },
 
   // Rau củ
+  { id: 'ot-chuong-song', name: 'Ớt chuông (sống)', kcal: 31, p: 0.9, f: 0.1, c: 6.6, category: 'rau-cu', defaultGrams: 100 },
+  { id: 'hanh-tay-song', name: 'Hành tây (sống)', kcal: 38, p: 0.8, f: 0.1, c: 8.6, category: 'rau-cu', defaultGrams: 100 },
   { id: 'rau-muong-luoc', name: 'Rau muống luộc', kcal: 19, p: 2.6, f: 0.2, c: 3.1, category: 'rau-cu', defaultGrams: 150 },
   { id: 'rau-muong-xao', name: 'Rau muống xào tỏi', kcal: 70, p: 2.5, f: 5.5, c: 3.5, category: 'rau-cu', defaultGrams: 150 },
   { id: 'bong-cai-xanh', name: 'Bông cải xanh (súp lơ) luộc', kcal: 35, p: 2.4, f: 0.4, c: 7.2, category: 'rau-cu', defaultGrams: 150 },
@@ -87,6 +88,7 @@ export const DEFAULT_FOODS = [
   // Đồ uống & Khác
   { id: 'dau-an', name: 'Dầu ăn (1 thìa nhỏ ~5g)', kcal: 884, p: 0.0, f: 100.0, c: 0.0, category: 'do-uong', defaultGrams: 6 },
   { id: 'sua-dac-viet-tuan', name: 'Sữa đặc', kcal: 334, p: 2.7, f: 10.8, c: 56.7, category: 'do-uong', defaultGrams: 20 },
+  { id: 'sua-th-khong-duong', name: 'Sữa tươi TH không đường', kcal: 60, p: 3.0, f: 3.3, c: 4.6, category: 'do-uong', defaultGrams: 180 },
   { id: 'sua-tuoi-khong-duong', name: 'Sữa tươi không đường', kcal: 61, p: 3.2, f: 3.3, c: 4.8, category: 'do-uong', defaultGrams: 200 },
   { id: 'sua-tuoi-co-duong', name: 'Sữa tươi có đường', kcal: 76, p: 3.0, f: 3.2, c: 8.8, category: 'do-uong', defaultGrams: 200 },
   { id: 'sua-chua-khong-duong', name: 'Sữa chua không đường (1 hộp 100g)', kcal: 63, p: 3.7, f: 3.0, c: 5.3, category: 'do-uong', defaultGrams: 100 },

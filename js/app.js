@@ -12,6 +12,7 @@ import {
   calculateMealTargets,
   calculateTDEE,
   calculateWeightStats,
+  getSuggestedOilGrams,
   parseDateStr,
   shiftDateStr,
   sumDayKcal,
@@ -32,6 +33,7 @@ import {
   getWeightEntries,
   loadState,
   mergeDaysFromRemote,
+  recordRecentFood,
   removeCustomFood,
   saveState,
   upsertDayLog,
@@ -44,10 +46,15 @@ let state = loadState();
 let selectedDate = toDateStr();
 let activeTab = 'today';
 let weightRange = '30';
+const unlockedPastDates = new Set();
+
+// Trạng thái lịch tháng
+let calYear = new Date().getFullYear();
+let calMonth = new Date().getMonth(); // 0-11
 
 // Trạng thái modal thêm món
 let modalMealId = null;
-let modalCategory = 'all';
+let modalCategory = 'recent';
 let modalLockedCategory = null;
 let modalLockedFoodIds = null;
 let modalSearch = '';
@@ -109,6 +116,14 @@ function showToast(msg) {
   toastTimer = setTimeout(() => el.classList.remove('is-show'), 2600);
 }
 
+function isPastDate(dateStr) {
+  return dateStr < toDateStr();
+}
+
+function isDateLocked(dateStr) {
+  return isPastDate(dateStr) && !unlockedPastDates.has(dateStr);
+}
+
 // ==================== THEME ====================
 function applyTheme(theme) {
   const valid = ['system', 'light', 'dark'].includes(theme) ? theme : 'system';
@@ -164,9 +179,21 @@ function renderTodayScreen() {
   // Date bar
   const { main, sub } = formatDateHeadline(selectedDate);
   $('dateLabelMain').textContent = main;
-  $('dateLabelSub').textContent = sub;
-  $('datePickerInput').value = selectedDate;
+  $('dateLabelSub').textContent = `${sub} 📅`;
   $('jumpTodayBtn').hidden = selectedDate === todayStr;
+
+  // Khóa ngày cũ
+  const past = isPastDate(selectedDate);
+  const locked = isDateLocked(selectedDate);
+  const lockBanner = $('pastDayLockBanner');
+  if (lockBanner) {
+    lockBanner.hidden = !past;
+    lockBanner.classList.toggle('is-unlocked', past && !locked);
+    $('pastDayLockText').textContent = locked
+      ? '🔒 Ngày cũ đã khóa để tránh bấm nhầm'
+      : '🔓 Đang mở khóa chỉnh sửa ngày cũ';
+    $('togglePastDayEditBtn').textContent = locked ? '✏️ Chỉnh sửa' : '🔒 Khóa lại';
+  }
 
   // Calories & Ring
   const targetKcal = Math.max(500, Number(state.goals.dailyKcal) || 2000);
@@ -266,6 +293,8 @@ function renderTodayScreen() {
   // Morning weight card
   const weightInput = $('morningWeightInput');
   weightInput.value = day.weight !== null ? day.weight : '';
+  weightInput.disabled = locked;
+  $('saveWeightBtn').disabled = locked;
 
   const allWeights = getWeightEntries(state);
   const prevWeight = allWeights.filter((e) => e.date < selectedDate).slice(-1)[0] || null;
@@ -291,12 +320,16 @@ function renderTodayScreen() {
   $('waterCurrentVal').textContent = waterNow.toLocaleString('vi-VN');
   $('waterTargetVal').textContent = waterTarget.toLocaleString('vi-VN');
   $('waterProgressFill').style.width = `${waterPct}%`;
+  document.querySelectorAll('[data-add-water]').forEach((btn) => {
+    btn.disabled = locked;
+  });
+  $('undoWaterBtn').disabled = locked;
 
-  // 5 Meals
-  renderMealsList(day, targetKcal);
+  // 5 Meals + Ăn vặt
+  renderMealsList(day, targetKcal, locked);
 }
 
-function renderMealsList(day, dailyTarget) {
+function renderMealsList(day, dailyTarget, locked = false) {
   const container = $('mealsContainer');
   const mealTargets = calculateMealTargets(dailyTarget);
   const foodMap = getFoodLookupMap();
@@ -331,7 +364,7 @@ function renderMealsList(day, dailyTarget) {
                   </div>
                   <div class="meal-item-right">
                     <span class="meal-item-kcal">${m.kcal} kcal</span>
-                    <button type="button" class="item-del-btn" data-del-meal="${meal.id}" data-del-id="${escapeHtml(it.id)}" aria-label="Xóa ${escapeHtml(it.name)}">✕</button>
+                    ${locked ? '' : `<button type="button" class="item-del-btn" data-del-meal="${meal.id}" data-del-id="${escapeHtml(it.id)}" aria-label="Xóa ${escapeHtml(it.name)}">✕</button>`}
                   </div>
                 </li>
               `;
@@ -346,7 +379,7 @@ function renderMealsList(day, dailyTarget) {
       return fb?.category === 'tinh-bot';
     });
     let carbHtml = '';
-    if (!meal.isQuickKcal && !meal.fixedCategory && !meal.fixedFoodIds && items.length > 0 && !hasCarbInMeal && mealRem >= 15) {
+    if (!locked && !meal.isQuickKcal && !meal.fixedCategory && !meal.fixedFoodIds && items.length > 0 && !hasCarbInMeal && mealRem >= 15) {
       const suggestion = calculateCarbSuggestion(mealRem, carbOption);
       if (suggestion) {
         const chipsHtml = CARB_SUGGESTION_OPTIONS.map(
@@ -395,7 +428,7 @@ function renderMealsList(day, dailyTarget) {
               ${items.length && (mealMacros.p > 0 || mealMacros.f > 0 || mealMacros.c > 0) ? `<div class="meal-macro-line">P ${fmtMacro(mealMacros.p)}g · F ${fmtMacro(mealMacros.f)}g · C ${fmtMacro(mealMacros.c)}g</div>` : ''}
             </div>
           </div>
-          <button type="button" class="meal-add-btn" data-open-meal="${meal.id}">${meal.isQuickKcal ? '+ Thêm calo' : '+ Thêm món'}</button>
+          ${locked ? '' : `<button type="button" class="meal-add-btn" data-open-meal="${meal.id}">${meal.isQuickKcal ? '+ Thêm calo' : '+ Thêm món'}</button>`}
         </div>
         ${mealBarHtml}
         ${itemsHtml}
@@ -407,6 +440,10 @@ function renderMealsList(day, dailyTarget) {
 
 // ==================== MODAL THÊM MÓN ====================
 function openFoodModal(mealId) {
+  if (isDateLocked(selectedDate)) {
+    showToast('Ngày cũ đang khóa — bấm "Chỉnh sửa" để mở khóa');
+    return;
+  }
   const mealDef = MEAL_DEFS.find((m) => m.id === mealId);
   if (mealDef?.isQuickKcal) {
     openQuickKcalModal(mealId);
@@ -416,7 +453,7 @@ function openFoodModal(mealId) {
   modalMealId = mealId;
   modalLockedCategory = mealDef?.fixedCategory || null;
   modalLockedFoodIds = Array.isArray(mealDef?.fixedFoodIds) ? mealDef.fixedFoodIds : null;
-  modalCategory = modalLockedCategory || 'all';
+  modalCategory = modalLockedCategory || 'recent';
   modalSearch = '';
   modalSelectedFood = null;
 
@@ -492,7 +529,7 @@ function syncVisualViewportHeight() {
   if (!vv) return;
   document.documentElement.style.setProperty('--vvh', `${Math.round(vv.height)}px`);
   const topPx = `${Math.round(vv.offsetTop)}px`;
-  ['foodModalBackdrop', 'quickKcalModalBackdrop', 'mealPlanModalBackdrop'].forEach((id) => {
+  ['foodModalBackdrop', 'quickKcalModalBackdrop', 'mealPlanModalBackdrop', 'calendarModalBackdrop'].forEach((id) => {
     const el = $(id);
     if (el) el.style.top = topPx;
   });
@@ -530,25 +567,61 @@ function renderFoodModalCategories() {
 function renderFoodPickerList() {
   const allFoods = getAllFoods(state);
   const query = normalizeVi(modalSearch);
+  const recentIds = Array.isArray(state.recentFoodIds) ? state.recentFoodIds : [];
+  const recentRank = new Map(recentIds.map((id, idx) => [id, idx]));
 
-  const filtered = allFoods.filter((f) => {
-    if (modalLockedFoodIds) return modalLockedFoodIds.includes(f.id);
-    if (modalCategory !== 'all' && f.category !== modalCategory) return false;
-    if (query && !normalizeVi(f.name).includes(query)) return false;
-    return true;
-  });
+  const sortByRecent = (arr) =>
+    [...arr].sort((a, b) => {
+      const ra = recentRank.has(a.id) ? recentRank.get(a.id) : Infinity;
+      const rb = recentRank.has(b.id) ? recentRank.get(b.id) : Infinity;
+      return ra - rb;
+    });
+
+  let filtered = [];
+  if (modalLockedFoodIds) {
+    filtered = sortByRecent(allFoods.filter((f) => modalLockedFoodIds.includes(f.id)));
+  } else if (modalLockedCategory) {
+    filtered = sortByRecent(
+      allFoods.filter((f) => {
+        if (f.category !== modalLockedCategory) return false;
+        if (query && !normalizeVi(f.name).includes(query)) return false;
+        return true;
+      })
+    );
+  } else {
+    // Sáng / Trưa / Tối: loại bỏ nhóm Hoa quả
+    const mainFoods = allFoods.filter((f) => f.category !== 'hoa-qua');
+    if (modalCategory === 'recent') {
+      if (query) {
+        // Khi gõ tìm kiếm ở tab Gần đây, tìm trên toàn bộ món (trừ hoa quả) và ưu tiên món gần đây lên đầu
+        filtered = sortByRecent(mainFoods.filter((f) => normalizeVi(f.name).includes(query)));
+      } else {
+        filtered = sortByRecent(mainFoods.filter((f) => recentRank.has(f.id)));
+      }
+    } else {
+      filtered = sortByRecent(
+        mainFoods.filter((f) => {
+          if (f.category !== modalCategory) return false;
+          if (query && !normalizeVi(f.name).includes(query)) return false;
+          return true;
+        })
+      );
+    }
+  }
 
   // Tự chọn món đầu tiên nếu món đang chọn không còn trong kết quả
   if (!modalSelectedFood || !filtered.some((f) => f.id === modalSelectedFood.id)) {
     modalSelectedFood = filtered[0] || null;
-    if (modalSelectedFood && modalSelectedFood.defaultGrams) {
-      $('foodGramsInput').value = String(modalSelectedFood.defaultGrams);
-    }
+    applySelectedFoodDefaultGrams();
   }
 
   const listEl = $('foodPickerList');
   if (!filtered.length) {
-    listEl.innerHTML = `<p class="meal-empty" style="text-align:center; padding: 18px 8px;">Không tìm thấy món phù hợp. Bạn có thể tạo món mới trong mục Cài đặt.</p>`;
+    const emptyMsg =
+      modalCategory === 'recent' && !query
+        ? 'Chưa có món nào nhập gần đây. Hãy chọn tab Đạm / Tinh bột hoặc gõ tên món để tìm.'
+        : 'Không tìm thấy món phù hợp. Bạn có thể tạo món mới trong mục Cài đặt.';
+    listEl.innerHTML = `<p class="meal-empty" style="text-align:center; padding: 18px 8px;">${emptyMsg}</p>`;
   } else {
     listEl.innerHTML = filtered
       .map(
@@ -563,6 +636,93 @@ function renderFoodPickerList() {
   }
 
   updateFoodKcalPreview();
+}
+
+function applySelectedFoodDefaultGrams() {
+  const oilHintEl = $('oilHintText');
+  const quickRow = $('quickGramsRow');
+  if (!modalSelectedFood) {
+    if (oilHintEl) oilHintEl.hidden = true;
+    return;
+  }
+
+  if (modalSelectedFood.id === 'dau-an') {
+    const day = getDayLog(state, selectedDate);
+    const mealItems = day.meals?.[modalMealId] || [];
+    const suggestion = getSuggestedOilGrams(modalMealId, mealItems);
+    $('foodGramsInput').value = String(suggestion.grams);
+    if (oilHintEl) {
+      oilHintEl.textContent = `💡 ${suggestion.reason}`;
+      oilHintEl.hidden = false;
+    }
+    if (quickRow) {
+      quickRow.innerHTML = [2, 4, 5, 6, 10]
+        .map((g) => `<button type="button" class="gram-chip" data-grams="${g}">${g}g</button>`)
+        .join('');
+    }
+  } else {
+    if (modalSelectedFood.defaultGrams) {
+      $('foodGramsInput').value = String(modalSelectedFood.defaultGrams);
+    }
+    if (oilHintEl) oilHintEl.hidden = true;
+    if (quickRow) {
+      quickRow.innerHTML = [50, 100, 150, 200, 250]
+        .map((g) => `<button type="button" class="gram-chip" data-grams="${g}">${g}g</button>`)
+        .join('');
+    }
+  }
+}
+
+// ==================== LỊCH THÁNG (HIỆN KCAL TỪNG NGÀY) ====================
+function openCalendarModal() {
+  const dt = parseDateStr(selectedDate);
+  calYear = dt.getFullYear();
+  calMonth = dt.getMonth();
+  renderCalendarModal();
+  $('calendarModalBackdrop').classList.add('is-open');
+  syncVisualViewportHeight();
+}
+
+function closeCalendarModal() {
+  $('calendarModalBackdrop').classList.remove('is-open');
+}
+
+function renderCalendarModal() {
+  $('calendarMonthTitle').textContent = `Tháng ${calMonth + 1} / ${calYear}`;
+  const grid = $('calendarDaysGrid');
+  if (!grid) return;
+
+  const firstDay = new Date(calYear, calMonth, 1);
+  // Quy đổi: Thứ 2 = 0 ... Chủ Nhật = 6
+  const startOffset = (firstDay.getDay() + 6) % 7;
+  const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
+  const todayStr = toDateStr();
+  const targetKcal = Math.max(500, Number(state.goals.dailyKcal) || 2000);
+
+  let html = '';
+  for (let i = 0; i < startOffset; i++) {
+    html += `<div class="cal-cell-empty"></div>`;
+  }
+
+  for (let d = 1; d <= daysInMonth; d++) {
+    const mm = String(calMonth + 1).padStart(2, '0');
+    const dd = String(d).padStart(2, '0');
+    const dateStr = `${calYear}-${mm}-${dd}`;
+    const dayLog = state.days[dateStr];
+    const kcal = dayLog ? sumDayKcal(dayLog) : 0;
+    const isToday = dateStr === todayStr;
+    const isSelected = dateStr === selectedDate;
+    const isOver = kcal > targetKcal * 1.05;
+
+    html += `
+      <button type="button" class="cal-day ${isToday ? 'is-today' : ''} ${isSelected ? 'is-selected' : ''}" data-cal-date="${dateStr}">
+        <span class="cal-day-num">${d}</span>
+        <span class="cal-day-kcal ${kcal > 0 ? (isOver ? 'is-over' : '') : 'is-empty'}">${kcal > 0 ? kcal : '0'}</span>
+      </button>
+    `;
+  }
+
+  grid.innerHTML = html;
 }
 
 function updateFoodKcalPreview() {
@@ -615,6 +775,7 @@ function addItemToMeal(mealId, food, grams) {
     };
   });
 
+  recordRecentFood(state, food.id);
   renderTodayScreen();
   const kcal = calcItemKcal(food.kcal, grams);
   showToast(`Đã thêm ${grams}g ${food.name} (${kcal} kcal)`);
@@ -911,15 +1072,61 @@ function bindEvents() {
     selectedDate = toDateStr();
     renderTodayScreen();
   });
-  $('datePickerInput').addEventListener('change', (e) => {
-    if (e.target.value) {
-      selectedDate = e.target.value;
-      renderTodayScreen();
+
+  // Lịch tháng tùy chỉnh
+  $('openCalendarBtn').addEventListener('click', openCalendarModal);
+  $('closeCalendarModalBtn').addEventListener('click', closeCalendarModal);
+  $('calendarModalBackdrop').addEventListener('click', (e) => {
+    if (e.target === $('calendarModalBackdrop')) closeCalendarModal();
+  });
+  $('calPrevMonthBtn').addEventListener('click', () => {
+    calMonth -= 1;
+    if (calMonth < 0) {
+      calMonth = 11;
+      calYear -= 1;
     }
+    renderCalendarModal();
+  });
+  $('calNextMonthBtn').addEventListener('click', () => {
+    calMonth += 1;
+    if (calMonth > 11) {
+      calMonth = 0;
+      calYear += 1;
+    }
+    renderCalendarModal();
+  });
+  $('calTodayBtn').addEventListener('click', () => {
+    selectedDate = toDateStr();
+    closeCalendarModal();
+    renderTodayScreen();
+  });
+  $('calendarDaysGrid').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-cal-date]');
+    if (!btn) return;
+    selectedDate = btn.dataset.calDate;
+    closeCalendarModal();
+    renderTodayScreen();
+  });
+
+  // Mở khóa / khóa lại ngày cũ
+  $('togglePastDayEditBtn').addEventListener('click', () => {
+    if (!isPastDate(selectedDate)) return;
+    if (unlockedPastDates.has(selectedDate)) {
+      unlockedPastDates.delete(selectedDate);
+      showToast('Đã khóa lại ngày này');
+    } else {
+      unlockedPastDates.add(selectedDate);
+      showToast('Đã mở khóa chỉnh sửa ngày này');
+    }
+    renderTodayScreen();
   });
 
   // Morning weight save
   const saveMorningWeight = () => {
+    if (isDateLocked(selectedDate)) {
+      showToast('Ngày cũ đang khóa — bấm "Chỉnh sửa" để mở khóa');
+      return;
+    }
     const raw = $('morningWeightInput').value.trim();
     if (raw === '') {
       upsertDayLog(state, selectedDate, (day) => ({ ...day, weight: null }));
@@ -945,6 +1152,7 @@ function bindEvents() {
   // Water buttons
   document.querySelectorAll('[data-add-water]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (isDateLocked(selectedDate)) return;
       const add = Number(btn.dataset.addWater) || 0;
       upsertDayLog(state, selectedDate, (day) => ({
         ...day,
@@ -956,6 +1164,7 @@ function bindEvents() {
   });
 
   $('undoWaterBtn').addEventListener('click', () => {
+    if (isDateLocked(selectedDate)) return;
     upsertDayLog(state, selectedDate, (day) => ({
       ...day,
       waterMl: Math.max(0, (Number(day.waterMl) || 0) - 250),
@@ -1040,14 +1249,14 @@ function bindEvents() {
     const food = getAllFoods(state).find((f) => f.id === opt.dataset.pickFood);
     if (!food) return;
     modalSelectedFood = food;
-    if (food.defaultGrams) $('foodGramsInput').value = String(food.defaultGrams);
+    applySelectedFoodDefaultGrams();
     renderFoodPickerList();
   });
-  document.querySelectorAll('.gram-chip').forEach((chip) => {
-    chip.addEventListener('click', () => {
-      $('foodGramsInput').value = chip.dataset.grams;
-      updateFoodKcalPreview();
-    });
+  $('quickGramsRow').addEventListener('click', (e) => {
+    const chip = e.target.closest('.gram-chip');
+    if (!chip) return;
+    $('foodGramsInput').value = chip.dataset.grams;
+    updateFoodKcalPreview();
   });
   $('foodGramsInput').addEventListener('input', updateFoodKcalPreview);
   $('foodGramsInput').addEventListener('keydown', (e) => {

@@ -52,14 +52,19 @@
         <div class="date-bar">
           <button type="button" class="date-nav-btn" id="prevDayBtn" aria-label="Ngày trước">‹</button>
           <div class="date-center">
-            <div class="date-display-btn">
+            <button type="button" class="date-display-btn" id="openCalendarBtn" aria-label="Mở lịch chọn ngày">
               <span class="date-label-main" id="dateLabelMain">Hôm nay</span>
-              <span class="date-label-sub" id="dateLabelSub">--/--/----</span>
-            </div>
-            <input type="date" id="datePickerInput" class="date-input-hidden" aria-label="Chọn ngày" />
+              <span class="date-label-sub" id="dateLabelSub">--/--/---- 📅</span>
+            </button>
           </div>
           <button type="button" class="today-pill" id="jumpTodayBtn" hidden>Hôm nay</button>
           <button type="button" class="date-nav-btn" id="nextDayBtn" aria-label="Ngày sau">›</button>
+        </div>
+
+        <!-- Thanh khóa ngày cũ -->
+        <div class="lock-banner" id="pastDayLockBanner" hidden>
+          <span id="pastDayLockText">🔒 Ngày cũ đã khóa để tránh bấm nhầm</span>
+          <button type="button" class="btn btn-secondary btn-sm" id="togglePastDayEditBtn">✏️ Chỉnh sửa</button>
         </div>
 
         <!-- Vòng tròn kcal & TDEE -->
@@ -415,7 +420,8 @@
       <div class="food-picker-list" id="foodPickerList"></div>
 
       <div class="grams-panel">
-        <div class="quick-grams">
+        <div class="oil-hint" id="oilHintText" hidden></div>
+        <div class="quick-grams" id="quickGramsRow">
           <button type="button" class="gram-chip" data-grams="50">50g</button>
           <button type="button" class="gram-chip" data-grams="100">100g</button>
           <button type="button" class="gram-chip" data-grams="150">150g</button>
@@ -496,6 +502,8 @@
             <li><span class="plan-num">2</span><div><strong>Khoai lang + trứng:</strong> 200g trứng gà luộc (4 quả) + 130g khoai lang luộc <em>(~401 kcal)</em></div></li>
             <li><span class="plan-num">3</span><div><strong>Phở bò:</strong> 210g bánh phở chín + 100g bò tái/chín + 5g dầu phi hành <em>(~400 kcal)</em></div></li>
             <li><span class="plan-num">4</span><div><strong>Bún tôm:</strong> 230g bún chín + 130g tôm bóc vỏ + 4g dầu phi hành <em>(~401 kcal)</em></div></li>
+            <li><span class="plan-num">5</span><div><strong>Yến mạch + trứng luộc (đạm cao):</strong> 30g yến mạch cán dẹt + 100ml sữa TH không đường + 150g trứng gà luộc (3 quả) <em>(~389 kcal • P 26g · C 25g · F 20g)</em></div></li>
+            <li><span class="plan-num">6</span><div><strong>Yến mạch + trứng chiên/ốp la:</strong> 35g yến mạch cán dẹt + 150ml sữa TH không đường + 100g trứng gà (2 quả) + 3,5–4g dầu ăn <em>(~400 kcal • P 21g · C 31g · F 20g)</em></div></li>
           </ul>
         </div>
 
@@ -537,6 +545,28 @@
           </ul>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- Modal Lịch chọn ngày (hiện kcal từng ngày) -->
+  <div class="modal-backdrop" id="calendarModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="calendarMonthTitle">
+    <div class="modal-sheet calendar-sheet">
+      <div class="modal-header">
+        <div class="cal-nav-group">
+          <button type="button" class="date-nav-btn cal-nav-btn" id="calPrevMonthBtn" aria-label="Tháng trước">‹</button>
+          <h3 class="modal-title" id="calendarMonthTitle">Tháng -- / ----</h3>
+          <button type="button" class="date-nav-btn cal-nav-btn" id="calNextMonthBtn" aria-label="Tháng sau">›</button>
+        </div>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <button type="button" class="today-pill" id="calTodayBtn">Hôm nay</button>
+          <button type="button" class="icon-btn" id="closeCalendarModalBtn" aria-label="Đóng">✕</button>
+        </div>
+      </div>
+
+      <div class="cal-weekdays">
+        <span>T2</span><span>T3</span><span>T4</span><span>T5</span><span>T6</span><span>T7</span><span>CN</span>
+      </div>
+      <div class="cal-grid" id="calendarDaysGrid"></div>
     </div>
   </div>
 
