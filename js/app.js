@@ -1514,8 +1514,8 @@ function bindEvents() {
     showToast('Đã lưu cấu hình Google Sheet');
   });
 
-  const runSheetPush = async (btn, statusEl) => {
-    saveSheetInputs();
+  const runSheetPush = async (btn, statusEl, fromSettings = false) => {
+    if (fromSettings) saveSheetInputs();
     if (btn) btn.disabled = true;
     if (statusEl) statusEl.textContent = 'Đang kết nối Google Sheets và đẩy dữ liệu...';
     try {
@@ -1534,8 +1534,8 @@ function bindEvents() {
     }
   };
 
-  const runSheetPull = async (btn, statusEl) => {
-    saveSheetInputs();
+  const runSheetPull = async (btn, statusEl, fromSettings = false) => {
+    if (fromSettings) saveSheetInputs();
     if (btn) btn.disabled = true;
     if (statusEl) statusEl.textContent = 'Đang tải dữ liệu từ tab NhatKy & InBody...';
     try {
@@ -1558,8 +1558,8 @@ function bindEvents() {
     }
   };
 
-  $('pushSheetBtn').addEventListener('click', () => runSheetPush($('pushSheetBtn'), $('syncStatusBox')));
-  $('pullSheetBtn').addEventListener('click', () => runSheetPull($('pullSheetBtn'), $('syncStatusBox')));
+  $('pushSheetBtn').addEventListener('click', () => runSheetPush($('pushSheetBtn'), $('syncStatusBox'), true));
+  $('pullSheetBtn').addEventListener('click', () => runSheetPull($('pullSheetBtn'), $('syncStatusBox'), true));
 
   // InBody chart metric switcher
   $('inbodyChartPills').addEventListener('click', (e) => {
@@ -1605,10 +1605,10 @@ function bindEvents() {
   });
 
   $('inbodyPushSheetBtn').addEventListener('click', () =>
-    runSheetPush($('inbodyPushSheetBtn'), $('inbodySyncHint'))
+    runSheetPush($('inbodyPushSheetBtn'), $('inbodySyncHint'), false)
   );
   $('inbodyPullSheetBtn').addEventListener('click', () =>
-    runSheetPull($('inbodyPullSheetBtn'), $('inbodySyncHint'))
+    runSheetPull($('inbodyPullSheetBtn'), $('inbodySyncHint'), false)
   );
 
   // Local JSON Backup
