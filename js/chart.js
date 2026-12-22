@@ -22,7 +22,6 @@ export function renderWeightChart(container, entries, onSelect) {
   if (!entries || entries.length === 0) {
     container.innerHTML = `
       <div class="chart-empty">
-        <div class="chart-empty-icon">📉</div>
         <p class="chart-empty-title">Chưa có dữ liệu cân nặng</p>
         <p class="chart-empty-sub">Hãy nhập cân nặng buổi sáng ở màn "Hôm nay" để bắt đầu vẽ đồ thị.</p>
       </div>

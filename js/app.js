@@ -3,11 +3,13 @@
 import {
   ACTIVITY_LEVELS,
   MEAL_DEFS,
+  SUPPLEMENT_DEFS,
   calcItemKcal,
   calcItemMacros,
   calculateAdaptiveTDEE,
   calculateBMR,
   calculateCarbSuggestion,
+  calculateInBodyBMR,
   calculateMacroTargets,
   calculateMealTargets,
   calculateTDEE,
@@ -24,19 +26,25 @@ import {
 import { renderWeightChart } from './chart.js';
 import { exportDaySummaryJpeg } from './export-image.js';
 import { CARB_SUGGESTION_OPTIONS, FOOD_CATEGORIES, normalizeVi } from './foods.js';
+import { renderInBodyTrendChart, renderInBodyVisualDashboard } from './inbody-view.js';
 import { extractSheetId, pullFromSheet, pushToSheet } from './sheets.js';
 import {
   addCustomFood,
   getAllFoods,
   getDayLog,
+  getInBodyRecords,
+  getLatestInBody,
   getLatestWeight,
   getWeightEntries,
   loadState,
   mergeDaysFromRemote,
+  mergeInBodyFromRemote,
   recordRecentFood,
   removeCustomFood,
+  removeInBodyRecord,
   saveState,
   upsertDayLog,
+  upsertInBodyRecord,
 } from './storage.js';
 
 const RING_CIRCUMFERENCE = 2 * Math.PI * 58; // 364.4247...
@@ -46,6 +54,7 @@ let state = loadState();
 let selectedDate = toDateStr();
 let activeTab = 'today';
 let weightRange = '30';
+let inbodyChartMetric = 'weight';
 const unlockedPastDates = new Set();
 
 // Trạng thái lịch tháng
@@ -59,6 +68,7 @@ let modalLockedCategory = null;
 let modalLockedFoodIds = null;
 let modalSearch = '';
 let modalSelectedFood = null;
+let modalPrepState = 'raw'; // 'raw' | 'boiled'
 
 // Toast timer
 let toastTimer = null;
@@ -133,11 +143,17 @@ function applyTheme(theme) {
     valid === 'dark' ||
     (valid === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
 
-  const metaTheme = document.querySelector('meta[name="theme-color"]');
-  if (metaTheme) metaTheme.setAttribute('content', isDark ? '#0b1117' : '#059669');
+  const metaThemes = document.querySelectorAll('meta[name="theme-color"]');
+  metaThemes.forEach((m) => {
+    if (!m.media) m.setAttribute('content', isDark ? '#111720' : '#ffffff');
+  });
 
   const btn = $('themeToggleBtn');
-  if (btn) btn.textContent = isDark ? '☀️' : '🌙';
+  if (btn) {
+    btn.innerHTML = isDark
+      ? `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`
+      : `<svg viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`;
+  }
 
   document.querySelectorAll('#themeSegmented .seg-btn').forEach((b) => {
     b.classList.toggle('is-active', b.dataset.themeChoice === valid);
@@ -168,6 +184,7 @@ function switchTab(tab) {
 
   if (tab === 'today') renderTodayScreen();
   if (tab === 'weight') renderWeightScreen();
+  if (tab === 'inbody') renderInBodyScreen();
   if (tab === 'settings') renderSettingsScreen();
 }
 
@@ -179,7 +196,7 @@ function renderTodayScreen() {
   // Date bar
   const { main, sub } = formatDateHeadline(selectedDate);
   $('dateLabelMain').textContent = main;
-  $('dateLabelSub').textContent = `${sub} 📅`;
+  $('dateLabelSub').textContent = sub;
   $('jumpTodayBtn').hidden = selectedDate === todayStr;
 
   // Khóa ngày cũ
@@ -190,9 +207,9 @@ function renderTodayScreen() {
     lockBanner.hidden = !past;
     lockBanner.classList.toggle('is-unlocked', past && !locked);
     $('pastDayLockText').textContent = locked
-      ? '🔒 Ngày cũ đã khóa để tránh bấm nhầm'
-      : '🔓 Đang mở khóa chỉnh sửa ngày cũ';
-    $('togglePastDayEditBtn').textContent = locked ? '✏️ Chỉnh sửa' : '🔒 Khóa lại';
+      ? 'Ngày cũ đã khóa để tránh bấm nhầm'
+      : 'Đang mở khóa chỉnh sửa ngày cũ';
+    $('togglePastDayEditBtn').textContent = locked ? 'Chỉnh sửa' : 'Khóa lại';
   }
 
   // Calories & Ring
@@ -253,14 +270,20 @@ function renderTodayScreen() {
   cBar.style.width = `${Math.min(100, Math.round((dayMacros.c / Math.max(1, macroTargets.carbMax)) * 100))}%`;
   cBar.classList.toggle('is-over', dayMacros.c > macroTargets.carbMax * 1.1);
 
-  // TDEE & Thâm hụt
+  // TDEE & Thâm hụt (ưu tiên BMR từ InBody gần nhất nếu có)
   const latestW = getLatestWeight(state, selectedDate);
-  const tdee = latestW ? calculateTDEE(state.profile, latestW.weight) : null;
-  const bmr = latestW ? calculateBMR(state.profile, latestW.weight) : null;
+  const latestIb = getLatestInBody(state, selectedDate);
+  const effectiveWeight = latestW ? latestW.weight : latestIb?.weight || null;
+  const inbodyBmr = calculateInBodyBMR(latestIb, effectiveWeight);
+  const bmr = inbodyBmr !== null ? inbodyBmr : calculateBMR(state.profile, effectiveWeight);
+  const tdee = calculateTDEE(state.profile, effectiveWeight, latestIb);
 
   if (tdee !== null) {
     $('heroTdeeVal').textContent = `${tdee.toLocaleString('vi-VN')} kcal`;
-    $('heroTdeeSub').textContent = `BMR ${bmr.toLocaleString('vi-VN')} • ${latestW.weight.toFixed(1)} kg`;
+    $('heroTdeeSub').textContent =
+      inbodyBmr !== null
+        ? `InBody BMR ${bmr.toLocaleString('vi-VN')} • PBF ${latestIb.pbf}%`
+        : `BMR ${bmr.toLocaleString('vi-VN')} • ${effectiveWeight.toFixed(1)} kg`;
 
     const deficit = tdee - eatenKcal;
     const goalDeficit = tdee - targetKcal;
@@ -313,20 +336,51 @@ function renderTodayScreen() {
     $('latestWeightHint').textContent = 'Chưa có dữ liệu cân nặng. Hãy nhập cân buổi sáng để tính TDEE.';
   }
 
-  // Water card
-  const waterTarget = Math.max(500, Number(state.goals.waterMl) || 2500);
-  const waterNow = Number(day.waterMl) || 0;
-  const waterPct = Math.min(100, Math.round((waterNow / waterTarget) * 100));
-  $('waterCurrentVal').textContent = waterNow.toLocaleString('vi-VN');
-  $('waterTargetVal').textContent = waterTarget.toLocaleString('vi-VN');
-  $('waterProgressFill').style.width = `${waterPct}%`;
-  document.querySelectorAll('[data-add-water]').forEach((btn) => {
-    btn.disabled = locked;
-  });
-  $('undoWaterBtn').disabled = locked;
+  // TPBS (Thực phẩm bổ sung)
+  renderTpbsCard(day, locked);
 
   // 5 Meals + Ăn vặt
   renderMealsList(day, targetKcal, locked);
+}
+
+function renderTpbsCard(day, locked = false) {
+  const container = $('tpbsGrid');
+  const badge = $('tpbsStatusBadge');
+  if (!container || !badge) return;
+
+  const sups = day.supplements || {};
+  const takenCount = SUPPLEMENT_DEFS.filter((s) => Boolean(sups[s.id])).length;
+  const allDone = takenCount === SUPPLEMENT_DEFS.length;
+
+  badge.textContent = allDone ? `${takenCount} / ${SUPPLEMENT_DEFS.length} hoàn tất ✓` : `${takenCount} / ${SUPPLEMENT_DEFS.length} đã uống`;
+  badge.classList.toggle('is-done', allDone);
+
+  const renderGroup = (period, title) => {
+    const items = SUPPLEMENT_DEFS.filter((s) => s.period === period);
+    return `
+      <div class="tpbs-period-group">
+        <div class="tpbs-period-label">${title}</div>
+        <div class="tpbs-grid">
+          ${items
+            .map((sup) => {
+              const checked = Boolean(sups[sup.id]);
+              return `
+                <button type="button" class="tpbs-btn ${checked ? 'is-checked' : ''}" data-toggle-tpbs="${sup.id}" ${locked ? 'disabled' : ''} aria-pressed="${checked}">
+                  <div class="tpbs-btn-top">
+                    <span class="tpbs-name">${escapeHtml(sup.name)}</span>
+                    <span class="tpbs-check">${checked ? '✓' : ''}</span>
+                  </div>
+                  <span class="tpbs-sub">${escapeHtml(sup.sub)}</span>
+                </button>
+              `;
+            })
+            .join('')}
+        </div>
+      </div>
+    `;
+  };
+
+  container.innerHTML = renderGroup('sang', 'Sáng') + renderGroup('toi', 'Tối');
 }
 
 function renderMealsList(day, dailyTarget, locked = false) {
@@ -394,7 +448,7 @@ function renderMealsList(day, dailyTarget, locked = false) {
           <div class="carb-box">
             <div class="carb-box-top">
               <div class="carb-box-text">
-                🍚 <strong>Gợi ý tinh bột:</strong> Thêm <strong>${suggestion.grams}g ${escapeHtml(suggestion.food.name)}</strong> (~${suggestion.kcal} kcal) để đạt đủ ${mealTarget} kcal.
+                <strong>Gợi ý tinh bột:</strong> Thêm <strong>${suggestion.grams}g ${escapeHtml(suggestion.food.name)}</strong> (~${suggestion.kcal} kcal) để đạt đủ ${mealTarget} kcal.
               </div>
             </div>
             <div class="carb-chips">${chipsHtml}</div>
@@ -421,7 +475,6 @@ function renderMealsList(day, dailyTarget, locked = false) {
       <div class="card meal-card">
         <div class="meal-header">
           <div class="meal-title-wrap">
-            <span class="meal-icon">${meal.icon}</span>
             <div>
               <h3 class="meal-name">${meal.name}</h3>
               ${mealSubHtml}
@@ -456,6 +509,7 @@ function openFoodModal(mealId) {
   modalCategory = modalLockedCategory || 'recent';
   modalSearch = '';
   modalSelectedFood = null;
+  modalPrepState = 'raw';
 
   $('foodModalTitle').textContent = `Thêm món — ${mealDef ? mealDef.name : ''}`;
   $('foodSearchInput').value = '';
@@ -547,7 +601,7 @@ function closeFoodModal() {
 function renderFoodModalCategories() {
   const wrap = $('foodCatChips');
   if (modalLockedFoodIds) {
-    wrap.innerHTML = `<button type="button" class="cat-chip is-active" disabled>🍌 Chỉ món Trước tập</button>`;
+    wrap.innerHTML = `<button type="button" class="cat-chip is-active" disabled>Chỉ món Trước tập</button>`;
     return;
   }
   if (modalLockedCategory) {
@@ -627,7 +681,7 @@ function renderFoodPickerList() {
       .map(
         (f) => `
         <button type="button" class="food-option ${modalSelectedFood?.id === f.id ? 'is-selected' : ''}" data-pick-food="${escapeHtml(f.id)}">
-          <span class="food-option-name">${f.isCustom ? '⭐ ' : ''}${escapeHtml(f.name)}</span>
+          <span class="food-option-name">${escapeHtml(f.name)}</span>
           <span class="food-option-kcal">${f.kcal} kcal/100g</span>
         </button>
       `
@@ -641,6 +695,8 @@ function renderFoodPickerList() {
 function applySelectedFoodDefaultGrams() {
   const oilHintEl = $('oilHintText');
   const quickRow = $('quickGramsRow');
+  modalPrepState = 'raw';
+  renderPrepSwitch();
   if (!modalSelectedFood) {
     if (oilHintEl) oilHintEl.hidden = true;
     return;
@@ -652,7 +708,7 @@ function applySelectedFoodDefaultGrams() {
     const suggestion = getSuggestedOilGrams(modalMealId, mealItems);
     $('foodGramsInput').value = String(suggestion.grams);
     if (oilHintEl) {
-      oilHintEl.textContent = `💡 ${suggestion.reason}`;
+      oilHintEl.textContent = suggestion.reason;
       oilHintEl.hidden = false;
     }
     if (quickRow) {
@@ -725,15 +781,50 @@ function renderCalendarModal() {
   grid.innerHTML = html;
 }
 
+function getEffectiveFood(food, prepState = 'raw') {
+  if (!food) return null;
+  const factor = prepState === 'boiled' && food.boiledFactor ? Number(food.boiledFactor) : 1;
+  if (factor === 1) {
+    return {
+      ...food,
+      displayName: food.boiledFactor ? `${food.name} (sống)` : food.name,
+    };
+  }
+  return {
+    ...food,
+    name: `${food.name} (luộc)`,
+    displayName: `${food.name} (luộc)`,
+    kcal: Math.round(food.kcal * factor),
+    p: Math.round((food.p || 0) * factor * 10) / 10,
+    f: Math.round((food.f || 0) * factor * 10) / 10,
+    c: Math.round((food.c || 0) * factor * 10) / 10,
+  };
+}
+
+function renderPrepSwitch() {
+  const row = $('prepSwitchRow');
+  if (!row) return;
+  const supportsBoil = Boolean(modalSelectedFood && modalSelectedFood.boiledFactor);
+  row.hidden = !supportsBoil;
+  if (!supportsBoil) {
+    modalPrepState = 'raw';
+    return;
+  }
+  document.querySelectorAll('#prepSegmented .seg-btn').forEach((b) => {
+    b.classList.toggle('is-active', b.dataset.prep === modalPrepState);
+  });
+}
+
 function updateFoodKcalPreview() {
   const grams = Number($('foodGramsInput').value) || 0;
-  if (modalSelectedFood && grams > 0) {
+  const eff = getEffectiveFood(modalSelectedFood, modalPrepState);
+  if (eff && grams > 0) {
     const m = calcItemMacros({
       grams,
-      kcalPer100g: modalSelectedFood.kcal,
-      pPer100g: modalSelectedFood.p || 0,
-      fPer100g: modalSelectedFood.f || 0,
-      cPer100g: modalSelectedFood.c || 0,
+      kcalPer100g: eff.kcal,
+      pPer100g: eff.p || 0,
+      fPer100g: eff.f || 0,
+      cPer100g: eff.c || 0,
     });
     $('foodKcalPreview').textContent = `${m.kcal} kcal`;
     $('foodMacroPreview').textContent = `P ${fmtMacro(m.p)} · F ${fmtMacro(m.f)} · C ${fmtMacro(m.c)}g`;
@@ -741,7 +832,7 @@ function updateFoodKcalPreview() {
     $('foodKcalPreview').textContent = '0 kcal';
     $('foodMacroPreview').textContent = 'P 0 · F 0 · C 0g';
   }
-  $('confirmAddFoodBtn').disabled = !modalSelectedFood || grams <= 0;
+  $('confirmAddFoodBtn').disabled = !eff || grams <= 0;
 }
 
 function confirmAddFood() {
@@ -752,7 +843,8 @@ function confirmAddFood() {
     return;
   }
 
-  addItemToMeal(modalMealId, modalSelectedFood, grams);
+  const eff = getEffectiveFood(modalSelectedFood, modalPrepState);
+  addItemToMeal(modalMealId, { ...eff, name: eff.displayName }, grams);
   closeFoodModal();
 }
 
@@ -916,6 +1008,60 @@ function renderAdaptiveTdeeCard() {
   `;
 }
 
+// ==================== MÀN INBODY ====================
+function renderInBodyScreen() {
+  const records = getInBodyRecords(state);
+
+  // Mặc định ngày đo là hôm nay nếu ô ngày chưa có giá trị
+  if (!$('ibDate').value) {
+    $('ibDate').value = toDateStr();
+  }
+
+  // 1. Đồ họa tổng quan (Score Gauge, Cấu trúc Cơ-Mỡ, C-I-D, Nhận xét & Cách đọc)
+  renderInBodyVisualDashboard($('inbodyVisualContainer'), records, state.profile, state.goals);
+
+  // 2. Đồ thị xu hướng
+  document.querySelectorAll('#inbodyChartPills .range-pill').forEach((p) => {
+    p.classList.toggle('is-active', p.dataset.ibMetric === inbodyChartMetric);
+  });
+  renderInBodyTrendChart($('inbodyTrendChartContainer'), records, inbodyChartMetric);
+
+  // 3. Lịch sử đo
+  const listEl = $('inbodyHistoryList');
+  if (!records.length) {
+    listEl.innerHTML = `<li class="meal-empty">Chưa có bản ghi InBody nào trên máy.</li>`;
+    return;
+  }
+
+  listEl.innerHTML = [...records]
+    .reverse()
+    .map((r) => {
+      const pills = [];
+      if (r.weight) pills.push(`<span class="inbody-pill">Cân: <strong>${r.weight.toFixed(1)} kg</strong></span>`);
+      if (r.smm) pills.push(`<span class="inbody-pill">SMM: <strong>${r.smm.toFixed(1)} kg</strong></span>`);
+      if (r.bfm) pills.push(`<span class="inbody-pill">Mỡ: <strong>${r.bfm.toFixed(1)} kg</strong></span>`);
+      if (r.pbf) pills.push(`<span class="inbody-pill">PBF: <strong>${r.pbf.toFixed(1)}%</strong></span>`);
+      if (r.bmr) pills.push(`<span class="inbody-pill">BMR: <strong>${r.bmr} kcal</strong></span>`);
+      if (r.whr) pills.push(`<span class="inbody-pill">WHR: <strong>${r.whr}</strong></span>`);
+      if (r.visceralFat) pills.push(`<span class="inbody-pill">Nội tạng: <strong>Lv.${r.visceralFat}</strong></span>`);
+      if (r.score) pills.push(`<span class="inbody-pill">Điểm: <strong>${r.score}/100</strong></span>`);
+
+      return `
+        <li class="inbody-item">
+          <div class="inbody-item-head">
+            <div>
+              <span class="history-date">${formatDateVi(r.date)}</span>
+              ${r.note ? `<span class="meal-item-meta" style="margin-left: 6px;">• ${escapeHtml(r.note)}</span>` : ''}
+            </div>
+            <button type="button" class="item-del-btn" data-del-inbody="${escapeHtml(r.id)}" aria-label="Xóa bản ghi InBody">✕</button>
+          </div>
+          <div class="inbody-item-metrics">${pills.join('')}</div>
+        </li>
+      `;
+    })
+    .join('');
+}
+
 // ==================== MÀN CÀI ĐẶT ====================
 function renderSettingsScreen() {
   // Gender
@@ -937,7 +1083,6 @@ function renderSettingsScreen() {
 
   // Goals
   $('goalKcal').value = state.goals.dailyKcal || 2000;
-  $('goalWater').value = state.goals.waterMl || 2500;
 
   updateSettingsPreviews();
 
@@ -1149,27 +1294,30 @@ function bindEvents() {
     if (e.key === 'Enter') saveMorningWeight();
   });
 
-  // Water buttons
-  document.querySelectorAll('[data-add-water]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      if (isDateLocked(selectedDate)) return;
-      const add = Number(btn.dataset.addWater) || 0;
-      upsertDayLog(state, selectedDate, (day) => ({
-        ...day,
-        waterMl: (Number(day.waterMl) || 0) + add,
-      }));
-      renderTodayScreen();
-      showToast(`+${add} ml nước`);
-    });
-  });
-
-  $('undoWaterBtn').addEventListener('click', () => {
+  // TPBS toggle
+  $('tpbsGrid').addEventListener('click', (e) => {
     if (isDateLocked(selectedDate)) return;
-    upsertDayLog(state, selectedDate, (day) => ({
-      ...day,
-      waterMl: Math.max(0, (Number(day.waterMl) || 0) - 250),
-    }));
+    const btn = e.target.closest('[data-toggle-tpbs]');
+    if (!btn) return;
+    const supId = btn.dataset.toggleTpbs;
+    const supDef = SUPPLEMENT_DEFS.find((s) => s.id === supId);
+    if (!supDef) return;
+
+    let nextState = false;
+    upsertDayLog(state, selectedDate, (day) => {
+      const cur = day.supplements || {};
+      nextState = !cur[supId];
+      return {
+        ...day,
+        supplements: { ...cur, [supId]: nextState },
+      };
+    });
     renderTodayScreen();
+    if (nextState) {
+      showToast(supDef.kcal > 0 ? `Đã uống ${supDef.name} (+${supDef.kcal} kcal)` : `Đã uống ${supDef.name}`);
+    } else {
+      showToast(`Đã bỏ đánh dấu ${supDef.name}`);
+    }
   });
 
   // Meals delegation (Add food, Delete item, Switch carb type, Quick add carb)
@@ -1258,6 +1406,13 @@ function bindEvents() {
     $('foodGramsInput').value = chip.dataset.grams;
     updateFoodKcalPreview();
   });
+  $('prepSegmented').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-prep]');
+    if (!btn) return;
+    modalPrepState = btn.dataset.prep;
+    renderPrepSwitch();
+    updateFoodKcalPreview();
+  });
   $('foodGramsInput').addEventListener('input', updateFoodKcalPreview);
   $('foodGramsInput').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') confirmAddFood();
@@ -1298,10 +1453,9 @@ function bindEvents() {
     const height = Math.max(100, Math.min(240, Number($('profileHeight').value) || 170));
     const activityFactor = Number($('profileActivity').value) || 1.375;
     const dailyKcal = Math.max(800, Math.min(6000, Math.round(Number($('goalKcal').value) || 2000)));
-    const waterMl = Math.max(500, Math.min(8000, Math.round(Number($('goalWater').value) || 2500)));
 
     state.profile = { gender, age, height, activityFactor };
-    state.goals = { dailyKcal, waterMl };
+    state.goals = { ...state.goals, dailyKcal };
     saveState(state);
     renderSettingsScreen();
     showToast('Đã lưu hồ sơ & mục tiêu');
@@ -1360,49 +1514,102 @@ function bindEvents() {
     showToast('Đã lưu cấu hình Google Sheet');
   });
 
-  $('pushSheetBtn').addEventListener('click', async () => {
+  const runSheetPush = async (btn, statusEl) => {
     saveSheetInputs();
-    const btn = $('pushSheetBtn');
-    const statusBox = $('syncStatusBox');
-    btn.disabled = true;
-    statusBox.textContent = 'Đang kết nối Google Sheets và đẩy dữ liệu...';
+    if (btn) btn.disabled = true;
+    if (statusEl) statusEl.textContent = 'Đang kết nối Google Sheets và đẩy dữ liệu...';
     try {
-      const { rowCount } = await pushToSheet(state);
+      const { rowCount, inbodyCount } = await pushToSheet(state);
       state.sheets.lastSyncAt = new Date().toISOString();
       state.sheets.lastSyncAction = 'push';
       saveState(state);
-      statusBox.innerHTML = `✅ Đã đẩy thành công <strong>${rowCount} ngày</strong> lên tab <strong>NhatKy</strong>.`;
-      showToast(`Đã đẩy ${rowCount} ngày lên Sheet`);
+      const msg = `Đã đẩy <strong>${rowCount} ngày</strong> (NhatKy) và <strong>${inbodyCount} lần đo</strong> (InBody) lên Sheet.`;
+      if (statusEl) statusEl.innerHTML = msg;
+      showToast(`Đã đẩy ${rowCount} ngày & ${inbodyCount} InBody`);
     } catch (err) {
-      statusBox.textContent = `❌ ${err.message}`;
+      if (statusEl) statusEl.textContent = `Lỗi: ${err.message}`;
       showToast('Đồng bộ thất bại');
     } finally {
-      btn.disabled = false;
+      if (btn) btn.disabled = false;
     }
-  });
+  };
 
-  $('pullSheetBtn').addEventListener('click', async () => {
+  const runSheetPull = async (btn, statusEl) => {
     saveSheetInputs();
-    const btn = $('pullSheetBtn');
-    const statusBox = $('syncStatusBox');
-    btn.disabled = true;
-    statusBox.textContent = 'Đang tải dữ liệu từ tab NhatKy...';
+    if (btn) btn.disabled = true;
+    if (statusEl) statusEl.textContent = 'Đang tải dữ liệu từ tab NhatKy & InBody...';
     try {
-      const { remoteDays } = await pullFromSheet(state);
-      const merged = mergeDaysFromRemote(state, remoteDays);
+      const { remoteDays, remoteInBody } = await pullFromSheet(state);
+      const mergedDays = mergeDaysFromRemote(state, remoteDays);
+      const mergedIb = mergeInBodyFromRemote(state, remoteInBody);
       state.sheets.lastSyncAt = new Date().toISOString();
       state.sheets.lastSyncAction = 'pull';
       saveState(state);
-      statusBox.innerHTML = `✅ Đã tải và khôi phục <strong>${merged} ngày</strong> từ tab <strong>NhatKy</strong>.`;
-      showToast(`Đã tải ${merged} ngày từ Sheet`);
+      const msg = `Đã tải <strong>${mergedDays} ngày</strong> (NhatKy) và <strong>${mergedIb} lần đo</strong> (InBody) từ Sheet.`;
+      if (statusEl) statusEl.innerHTML = msg;
+      showToast(`Đã tải ${mergedDays} ngày & ${mergedIb} InBody`);
       renderTodayScreen();
+      if (activeTab === 'inbody') renderInBodyScreen();
     } catch (err) {
-      statusBox.textContent = `❌ ${err.message}`;
+      if (statusEl) statusEl.textContent = `Lỗi: ${err.message}`;
       showToast('Tải từ Sheet thất bại');
     } finally {
-      btn.disabled = false;
+      if (btn) btn.disabled = false;
     }
+  };
+
+  $('pushSheetBtn').addEventListener('click', () => runSheetPush($('pushSheetBtn'), $('syncStatusBox')));
+  $('pullSheetBtn').addEventListener('click', () => runSheetPull($('pullSheetBtn'), $('syncStatusBox')));
+
+  // InBody chart metric switcher
+  $('inbodyChartPills').addEventListener('click', (e) => {
+    const pill = e.target.closest('[data-ib-metric]');
+    if (!pill) return;
+    inbodyChartMetric = pill.dataset.ibMetric;
+    renderInBodyScreen();
   });
+
+  // InBody form & sync events
+  $('saveInBodyBtn').addEventListener('click', () => {
+    const date = $('ibDate').value || toDateStr();
+    const weight = Number($('ibWeight').value);
+    if (!weight || weight < 20 || weight > 300) {
+      showToast('Vui lòng nhập cân nặng hợp lệ');
+      return;
+    }
+    const rec = upsertInBodyRecord(state, {
+      date,
+      weight,
+      smm: $('ibSmm').value,
+      bfm: $('ibBfm').value,
+      pbf: $('ibPbf').value,
+      bmr: $('ibBmr').value,
+      whr: $('ibWhr').value,
+      visceralFat: $('ibVisceral').value,
+      score: $('ibScore').value,
+      note: $('ibNote').value,
+    });
+    ['ibWeight', 'ibSmm', 'ibBfm', 'ibPbf', 'ibBmr', 'ibWhr', 'ibVisceral', 'ibScore', 'ibNote'].forEach((id) => {
+      $(id).value = '';
+    });
+    renderInBodyScreen();
+    showToast(`Đã lưu InBody ngày ${formatDateVi(rec.date)}`);
+  });
+
+  $('inbodyHistoryList').addEventListener('click', (e) => {
+    const delBtn = e.target.closest('[data-del-inbody]');
+    if (!delBtn) return;
+    removeInBodyRecord(state, delBtn.dataset.delInbody);
+    renderInBodyScreen();
+    showToast('Đã xóa bản ghi InBody');
+  });
+
+  $('inbodyPushSheetBtn').addEventListener('click', () =>
+    runSheetPush($('inbodyPushSheetBtn'), $('inbodySyncHint'))
+  );
+  $('inbodyPullSheetBtn').addEventListener('click', () =>
+    runSheetPull($('inbodyPullSheetBtn'), $('inbodySyncHint'))
+  );
 
   // Local JSON Backup
   $('exportJsonBtn').addEventListener('click', () => {

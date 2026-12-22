@@ -3,12 +3,23 @@
 export const BASE_DAILY_KCAL = 2000;
 
 export const MEAL_DEFS = [
-  { id: 'sang', name: 'Sáng', icon: '🌅', baseKcal: 400 },
-  { id: 'trua', name: 'Trưa', icon: '☀️', baseKcal: 575 },
-  { id: 'phuChieu', name: 'Trước tập', icon: '🍌', baseKcal: 150, fixedFoodIds: ['chuoi-tieu', 'sua-dac-viet-tuan'] },
-  { id: 'toi', name: 'Tối', icon: '🌙', baseKcal: 575 },
-  { id: 'hoaQua', name: 'Hoa quả', icon: '🍎', baseKcal: 300, fixedCategory: 'hoa-qua' },
-  { id: 'anVat', name: 'Ăn vặt', icon: '🍪', baseKcal: 0, isQuickKcal: true },
+  { id: 'sang', name: 'Sáng', baseKcal: 400 },
+  { id: 'trua', name: 'Trưa', baseKcal: 575 },
+  { id: 'phuChieu', name: 'Trước tập', baseKcal: 150, fixedFoodIds: ['chuoi-tieu', 'sua-dac-viet-tuan'] },
+  { id: 'toi', name: 'Tối', baseKcal: 575 },
+  { id: 'hoaQua', name: 'Hoa quả', baseKcal: 300, fixedCategory: 'hoa-qua' },
+  { id: 'anVat', name: 'Ăn vặt', baseKcal: 0, isQuickKcal: true },
+];
+
+export const SUPPLEMENT_DEFS = [
+  // Sáng
+  { id: 'omega3_am', period: 'sang', name: 'Omega 3', sub: '1 viên • 18 kcal (F 1.5g)', kcal: 18, p: 0, f: 1.5, c: 0.5 },
+  { id: 'd3k2', period: 'sang', name: 'D3K2', sub: '1 viên • 8 kcal (C 3.3g)', kcal: 8, p: 0, f: 0, c: 3.3 },
+  { id: 'mg_am', period: 'sang', name: 'Mg', sub: '1 viên • 0 kcal', kcal: 0, p: 0, f: 0, c: 0 },
+  // Tối
+  { id: 'omega3_pm', period: 'toi', name: 'Omega 3', sub: '1 viên • 17 kcal (F 1.5g)', kcal: 17, p: 0, f: 1.5, c: 0.5 },
+  { id: 'mg_pm', period: 'toi', name: 'Mg', sub: '1 viên • 0 kcal', kcal: 0, p: 0, f: 0, c: 0 },
+  { id: 'zn_pm', period: 'toi', name: 'Zn', sub: '1 viên • 0 kcal', kcal: 0, p: 0, f: 0, c: 0 },
 ];
 
 export const ACTIVITY_LEVELS = [
@@ -124,10 +135,35 @@ export function calculateBMR(profile, weightKg) {
 }
 
 /**
- * Tính TDEE = BMR * hệ số vận động.
+ * Tính BMR theo công thức Katch-McArdle (dùng khi có dữ liệu InBody: BMR máy đo hoặc % mỡ / FFM).
+ * BMR = 370 + 21.6 * FFM (kg)
  */
-export function calculateTDEE(profile, weightKg) {
-  const bmr = calculateBMR(profile, weightKg);
+export function calculateInBodyBMR(inbodyRecord, currentWeightKg = null) {
+  if (!inbodyRecord) return null;
+  // Nếu cân nặng hiện tại gần với ngày đo InBody (hoặc chưa có cân mới), ưu tiên BMR máy đo trực tiếp
+  const recWeight = Number(inbodyRecord.weight) || 0;
+  const pbf = Number(inbodyRecord.pbf);
+  const directBmr = Number(inbodyRecord.bmr);
+
+  if (directBmr > 0 && (!currentWeightKg || !recWeight || Math.abs(currentWeightKg - recWeight) < 1.5)) {
+    return Math.round(directBmr);
+  }
+  if (!Number.isNaN(pbf) && pbf > 2 && pbf < 65) {
+    const w = Number(currentWeightKg) || recWeight;
+    if (w > 0) {
+      const ffm = w * (1 - pbf / 100);
+      return Math.round(370 + 21.6 * ffm);
+    }
+  }
+  return directBmr > 0 ? Math.round(directBmr) : null;
+}
+
+/**
+ * Tính TDEE = BMR * hệ số vận động (tự động ưu tiên BMR InBody/Katch-McArdle nếu có).
+ */
+export function calculateTDEE(profile, weightKg, latestInBody = null) {
+  const inbodyBmr = calculateInBodyBMR(latestInBody, weightKg);
+  const bmr = inbodyBmr !== null ? inbodyBmr : calculateBMR(profile, weightKg);
   if (bmr === null) return null;
   const factor = Number(profile?.activityFactor) || 1.375;
   return Math.round(bmr * factor);
@@ -168,29 +204,64 @@ export function sumMealMacros(items = [], foodMap = null) {
 }
 
 /**
- * Tổng kcal của cả ngày (5 bữa).
+ * Tổng kcal & macro từ TPBS đã uống trong ngày (chỉ Omega 3 và D3K2 có kcal/macro).
  */
-export function sumDayKcal(dayLog) {
-  if (!dayLog || !dayLog.meals) return 0;
-  return MEAL_DEFS.reduce((acc, m) => acc + sumMealKcal(dayLog.meals[m.id] || []), 0);
-}
-
-/**
- * Tổng kcal & macro của cả ngày (5 bữa).
- */
-export function sumDayMacros(dayLog, foodMap = null) {
-  if (!dayLog || !dayLog.meals) return { kcal: 0, p: 0, f: 0, c: 0 };
+export function sumSupplementsMacros(supplements = {}) {
   let kcal = 0;
   let p = 0;
   let f = 0;
   let c = 0;
-  for (const meal of MEAL_DEFS) {
-    const m = sumMealMacros(dayLog.meals[meal.id] || [], foodMap);
-    kcal += m.kcal;
-    p += m.p;
-    f += m.f;
-    c += m.c;
+  for (const sup of SUPPLEMENT_DEFS) {
+    if (supplements && supplements[sup.id]) {
+      kcal += sup.kcal;
+      p += sup.p;
+      f += sup.f;
+      c += sup.c;
+    }
   }
+  return {
+    kcal,
+    p: Math.round(p * 10) / 10,
+    f: Math.round(f * 10) / 10,
+    c: Math.round(c * 10) / 10,
+  };
+}
+
+/**
+ * Tổng kcal của cả ngày (các bữa + TPBS đã uống).
+ */
+export function sumDayKcal(dayLog) {
+  if (!dayLog) return 0;
+  const mealsKcal = dayLog.meals
+    ? MEAL_DEFS.reduce((acc, m) => acc + sumMealKcal(dayLog.meals[m.id] || []), 0)
+    : 0;
+  const supKcal = sumSupplementsMacros(dayLog.supplements).kcal;
+  return mealsKcal + supKcal;
+}
+
+/**
+ * Tổng kcal & macro của cả ngày (các bữa + TPBS đã uống).
+ */
+export function sumDayMacros(dayLog, foodMap = null) {
+  if (!dayLog) return { kcal: 0, p: 0, f: 0, c: 0 };
+  let kcal = 0;
+  let p = 0;
+  let f = 0;
+  let c = 0;
+  if (dayLog.meals) {
+    for (const meal of MEAL_DEFS) {
+      const m = sumMealMacros(dayLog.meals[meal.id] || [], foodMap);
+      kcal += m.kcal;
+      p += m.p;
+      f += m.f;
+      c += m.c;
+    }
+  }
+  const sup = sumSupplementsMacros(dayLog.supplements);
+  kcal += sup.kcal;
+  p += sup.p;
+  f += sup.f;
+  c += sup.c;
   return {
     kcal,
     p: Math.round(p * 10) / 10,

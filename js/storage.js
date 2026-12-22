@@ -14,6 +14,7 @@ export function createEmptyDay(dateStr) {
     date: dateStr,
     weight: null,
     waterMl: 0,
+    supplements: {},
     meals,
     updatedAt: null,
   };
@@ -44,6 +45,7 @@ export function createDefaultState() {
     },
     customFoods: [],
     recentFoodIds: [],
+    inbodyRecords: [],
     days: {},
   };
 }
@@ -67,6 +69,7 @@ export function loadState() {
       },
       customFoods: Array.isArray(parsed.customFoods) ? parsed.customFoods : [],
       recentFoodIds: Array.isArray(parsed.recentFoodIds) ? parsed.recentFoodIds : [],
+      inbodyRecords: Array.isArray(parsed.inbodyRecords) ? parsed.inbodyRecords : [],
       days: parsed.days && typeof parsed.days === 'object' ? parsed.days : {},
     };
   } catch (err) {
@@ -100,6 +103,7 @@ export function getDayLog(state, dateStr) {
       ? Number(existing.weight)
       : null,
     waterMl: Number(existing.waterMl) || 0,
+    supplements: existing.supplements && typeof existing.supplements === 'object' ? { ...existing.supplements } : {},
     meals,
     updatedAt: existing.updatedAt || null,
   };
@@ -204,7 +208,102 @@ export function hasDayData(dayLog) {
   if (!dayLog) return false;
   if (dayLog.weight !== null && dayLog.weight !== undefined && Number(dayLog.weight) > 0) return true;
   if ((Number(dayLog.waterMl) || 0) > 0) return true;
+  if (dayLog.supplements && Object.values(dayLog.supplements).some(Boolean)) return true;
   return MEAL_DEFS.some((m) => Array.isArray(dayLog.meals?.[m.id]) && dayLog.meals[m.id].length > 0);
+}
+
+/**
+ * Lấy danh sách bản ghi InBody sắp xếp tăng dần theo ngày.
+ */
+export function getInBodyRecords(state) {
+  return (Array.isArray(state.inbodyRecords) ? state.inbodyRecords : [])
+    .filter((r) => r && r.date)
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/**
+ * Lấy bản ghi InBody gần nhất (ưu tiên <= targetDateStr).
+ */
+export function getLatestInBody(state, targetDateStr = toDateStr()) {
+  const list = getInBodyRecords(state);
+  if (!list.length) return null;
+  let chosen = null;
+  for (const r of list) {
+    if (r.date <= targetDateStr) chosen = r;
+    else break;
+  }
+  return chosen || list[list.length - 1];
+}
+
+/**
+ * Thêm hoặc cập nhật 1 lần đo InBody (ghi đè nếu trùng ngày).
+ */
+export function upsertInBodyRecord(state, record) {
+  if (!record || !record.date) return null;
+  const numOrNull = (v) =>
+    v !== '' && v !== null && v !== undefined && !Number.isNaN(Number(v)) ? Number(v) : null;
+
+  const weight = numOrNull(record.weight);
+  const pbf = numOrNull(record.pbf);
+  let bfm = numOrNull(record.bfm);
+  let ffm = numOrNull(record.ffm);
+  if (weight > 0 && pbf !== null && bfm === null) {
+    bfm = Math.round(weight * (pbf / 100) * 10) / 10;
+  }
+  if (weight > 0 && bfm !== null && ffm === null) {
+    ffm = Math.round((weight - bfm) * 10) / 10;
+  }
+
+  const clean = {
+    id: record.id || `inbody-${record.date}`,
+    date: record.date,
+    weight,
+    smm: numOrNull(record.smm),
+    bfm,
+    pbf,
+    ffm,
+    bmr: numOrNull(record.bmr) ? Math.round(Number(record.bmr)) : null,
+    bmi: numOrNull(record.bmi),
+    whr: numOrNull(record.whr),
+    visceralFat: numOrNull(record.visceralFat),
+    score: numOrNull(record.score) ? Math.round(Number(record.score)) : null,
+    tbw: numOrNull(record.tbw),
+    note: String(record.note || '').trim(),
+  };
+
+  // Tự ước tính BMR Katch-McArdle nếu người dùng không nhập tay BMR nhưng có FFM
+  if (!clean.bmr && clean.ffm > 0) {
+    clean.bmr = Math.round(370 + 21.6 * clean.ffm);
+  }
+
+  const list = (state.inbodyRecords || []).filter((r) => r.date !== clean.date && r.id !== clean.id);
+  list.push(clean);
+  list.sort((a, b) => a.date.localeCompare(b.date));
+  state.inbodyRecords = list;
+  saveState(state);
+  return clean;
+}
+
+/**
+ * Xóa 1 lần đo InBody.
+ */
+export function removeInBodyRecord(state, recordId) {
+  state.inbodyRecords = (state.inbodyRecords || []).filter((r) => r.id !== recordId);
+  saveState(state);
+}
+
+/**
+ * Gộp bản ghi InBody tải từ Google Sheets vào state local.
+ */
+export function mergeInBodyFromRemote(state, remoteRecords = []) {
+  if (!Array.isArray(remoteRecords) || !remoteRecords.length) return 0;
+  let count = 0;
+  for (const r of remoteRecords) {
+    if (!r || !r.date) continue;
+    upsertInBodyRecord(state, r);
+    count++;
+  }
+  return count;
 }
 
 /**
@@ -219,6 +318,7 @@ export function mergeDaysFromRemote(state, remoteDays = []) {
       ? Number(rDay.weight)
       : null;
     normalized.waterMl = Number(rDay.waterMl) || 0;
+    normalized.supplements = rDay.supplements && typeof rDay.supplements === 'object' ? { ...rDay.supplements } : {};
     normalized.updatedAt = rDay.updatedAt || new Date().toISOString();
     MEAL_DEFS.forEach((m) => {
       if (Array.isArray(rDay.meals?.[m.id])) {

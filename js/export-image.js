@@ -2,6 +2,7 @@
 
 import {
   MEAL_DEFS,
+  SUPPLEMENT_DEFS,
   calcItemMacros,
   calculateBMR,
   calculateMacroTargets,
@@ -9,6 +10,7 @@ import {
   calculateTDEE,
   sumDayMacros,
   sumMealMacros,
+  sumSupplementsMacros,
 } from './calc.js';
 
 function roundRect(ctx, x, y, w, h, r) {
@@ -63,34 +65,34 @@ export async function exportDaySummaryJpeg({
 
   const palette = isDark
     ? {
-        bg: '#0b1117',
-        card: '#131c24',
-        cardAlt: '#1a2630',
-        border: '#253442',
+        bg: '#0a0e14',
+        card: '#111720',
+        cardAlt: '#17202c',
+        border: '#222e3e',
         text: '#f1f5f9',
-        muted: '#9fb0c0',
-        soft: '#738799',
-        primary: '#10b981',
-        primarySoft: 'rgba(16, 185, 129, 0.16)',
+        muted: '#94a3b8',
+        soft: '#64748b',
+        primary: '#00a3eb',
+        primarySoft: 'rgba(0, 163, 235, 0.14)',
         fat: '#f59e0b',
-        carb: '#38bdf8',
+        carb: '#6366f1',
         danger: '#fb7185',
-        track: '#243340',
+        track: '#1e2938',
       }
     : {
-        bg: '#f3f6f4',
+        bg: '#f5f7fa',
         card: '#ffffff',
-        cardAlt: '#f8faf9',
-        border: '#dfe7e2',
+        cardAlt: '#f8fafc',
+        border: '#e4e9f0',
         text: '#0f172a',
-        muted: '#52606d',
-        soft: '#7b8794',
-        primary: '#059669',
-        primarySoft: 'rgba(5, 150, 105, 0.12)',
+        muted: '#526071',
+        soft: '#7c8a9b',
+        primary: '#0092d6',
+        primarySoft: 'rgba(0, 146, 214, 0.11)',
         fat: '#d97706',
-        carb: '#2563eb',
+        carb: '#4f46e5',
         danger: '#e11d48',
-        track: '#e2e8e4',
+        track: '#e4e9f0',
       };
 
   const targetKcal = Math.max(500, Number(state.goals.dailyKcal) || 2000);
@@ -115,6 +117,12 @@ export async function exportDaySummaryJpeg({
     };
   }).filter((m) => m.items.length > 0);
 
+  // Chuẩn bị TPBS đã uống
+  const sups = day.supplements || {};
+  const takenSups = SUPPLEMENT_DEFS.filter((s) => Boolean(sups[s.id]));
+  const supMacros = sumSupplementsMacros(sups);
+  const TPBS_H = takenSups.length > 0 ? 116 : 0;
+
   // Tính chiều cao động cho Canvas
   const HEADER_H = 148;
   const HERO_H = 420;
@@ -131,7 +139,7 @@ export async function exportDaySummaryJpeg({
     });
   }
 
-  const H = PAD + HEADER_H + GAP + HERO_H + GAP + 44 + mealsTotalH + FOOTER_H + PAD;
+  const H = PAD + HEADER_H + GAP + HERO_H + (TPBS_H ? GAP + TPBS_H : 0) + GAP + 44 + mealsTotalH + FOOTER_H + PAD;
 
   const canvas = document.createElement('canvas');
   canvas.width = W;
@@ -173,16 +181,12 @@ export async function exportDaySummaryJpeg({
   const dateSub = `${dateHeadline.main} • ${dateHeadline.sub}`;
   ctx.fillText(dateSub, PAD + 132, y + 106);
 
-  // Thông tin nhanh góc phải (Cân nặng + Nước)
+  // Thông tin nhanh góc phải (Cân nặng)
   ctx.textAlign = 'right';
-  const weightText = day.weight !== null ? `⚖️ ${day.weight.toFixed(1)} kg` : latestWeight ? `⚖️ ${latestWeight.weight.toFixed(1)} kg` : '⚖️ -- kg';
-  const waterText = `💧 ${(Number(day.waterMl) || 0).toLocaleString('vi-VN')} / ${waterTarget.toLocaleString('vi-VN')} ml`;
+  const weightText = day.weight !== null ? `${day.weight.toFixed(1)} kg` : latestWeight ? `${latestWeight.weight.toFixed(1)} kg` : '-- kg';
   ctx.fillStyle = palette.text;
-  ctx.font = `700 24px ${FONT}`;
-  ctx.fillText(weightText, W - PAD - 28, y + 64);
-  ctx.fillStyle = palette.carb;
-  ctx.font = `600 22px ${FONT}`;
-  ctx.fillText(waterText, W - PAD - 28, y + 104);
+  ctx.font = `700 26px ${FONT}`;
+  ctx.fillText(weightText, W - PAD - 28, y + 84);
 
   y += HEADER_H + GAP;
 
@@ -351,6 +355,45 @@ export async function exportDaySummaryJpeg({
 
   y += HERO_H + GAP;
 
+  // ==================== 2.5 TPBS (NẾU CÓ UỐNG) ====================
+  if (TPBS_H > 0) {
+    roundRect(ctx, PAD, y, INNER_W, TPBS_H, 24);
+    ctx.fillStyle = palette.card;
+    ctx.fill();
+    ctx.strokeStyle = palette.border;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = palette.text;
+    ctx.font = `800 26px ${FONT}`;
+    ctx.fillText(`TPBS (${takenSups.length}/${SUPPLEMENT_DEFS.length} đã uống)`, PAD + 26, y + 46);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = palette.primary;
+    ctx.font = `700 22px ${FONT}`;
+    ctx.fillText(
+      supMacros.kcal > 0
+        ? `+${supMacros.kcal} kcal (F ${fmtMacro(supMacros.f)}g · C ${fmtMacro(supMacros.c)}g)`
+        : '0 kcal',
+      W - PAD - 26,
+      y + 46
+    );
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = palette.muted;
+    ctx.font = `600 19px ${FONT}`;
+    const sangStr = SUPPLEMENT_DEFS.filter((s) => s.period === 'sang')
+      .map((s) => `${s.name} ${sups[s.id] ? '✓' : '○'}`)
+      .join(' · ');
+    const toiStr = SUPPLEMENT_DEFS.filter((s) => s.period === 'toi')
+      .map((s) => `${s.name} ${sups[s.id] ? '✓' : '○'}`)
+      .join(' · ');
+    ctx.fillText(`Sáng: ${sangStr}   |   Tối: ${toiStr}`, PAD + 26, y + 88);
+
+    y += TPBS_H + GAP;
+  }
+
   // ==================== 3. CHI TIẾT THỰC ĐƠN ĐÃ ĂN ====================
   ctx.textAlign = 'left';
   ctx.fillStyle = palette.muted;
@@ -385,7 +428,7 @@ export async function exportDaySummaryJpeg({
       ctx.textAlign = 'left';
       ctx.fillStyle = palette.text;
       ctx.font = `800 28px ${FONT}`;
-      ctx.fillText(`${meal.icon}  ${meal.name}`, PAD + 26, y + 48);
+      ctx.fillText(meal.name, PAD + 26, y + 48);
 
       ctx.fillStyle = palette.muted;
       ctx.font = `600 19px ${FONT}`;

@@ -1,9 +1,10 @@
 // Đồng bộ Google Sheet bằng Google Identity Services (OAuth Token Client) + Sheets API v4
 
 import { MEAL_DEFS, sumDayMacros, sumMealKcal } from './calc.js';
-import { createEmptyDay, getAllFoods, hasDayData } from './storage.js';
+import { createEmptyDay, getAllFoods, getInBodyRecords, hasDayData } from './storage.js';
 
 const SHEET_TAB = 'NhatKy';
+const INBODY_TAB = 'InBody';
 const SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
 const API_BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
 
@@ -21,6 +22,19 @@ const HEADER_ROW = [
   'Toi_kcal',
   'HoaQua_kcal',
   'AnVat_kcal',
+  'DuLieu_JSON',
+];
+
+const INBODY_HEADER_ROW = [
+  'Ngay',
+  'CanNang_kg',
+  'CoXuong_SMM_kg',
+  'Mo_BFM_kg',
+  'PhanTramMo_PBF',
+  'BMR_kcal',
+  'MoNoiTang',
+  'DiemInBody',
+  'GhiChu',
   'DuLieu_JSON',
 ];
 
@@ -116,31 +130,45 @@ async function sheetsFetch(url, token, options = {}) {
 }
 
 /**
- * Đảm bảo tab "NhatKy" tồn tại; nếu chưa có thì tự động tạo.
+ * Đảm bảo các tab cần thiết ("NhatKy", "InBody") tồn tại; nếu chưa có thì tự động tạo.
  */
-async function ensureNhatKyTab(sheetId, token) {
+async function ensureSheetTabs(sheetId, token, tabNames = [SHEET_TAB, INBODY_TAB]) {
   const metaUrl = `${API_BASE}/${encodeURIComponent(sheetId)}?fields=sheets.properties.title`;
   const meta = await sheetsFetch(metaUrl, token);
-  const exists = (meta.sheets || []).some((s) => s?.properties?.title === SHEET_TAB);
+  const existing = new Set((meta.sheets || []).map((s) => s?.properties?.title));
+  const missing = tabNames.filter((name) => !existing.has(name));
 
-  if (!exists) {
+  if (missing.length > 0) {
     const batchUrl = `${API_BASE}/${encodeURIComponent(sheetId)}:batchUpdate`;
     await sheetsFetch(batchUrl, token, {
       method: 'POST',
       body: JSON.stringify({
-        requests: [
-          {
-            addSheet: {
-              properties: {
-                title: SHEET_TAB,
-                gridProperties: { frozenRowCount: 1 },
-              },
+        requests: missing.map((title) => ({
+          addSheet: {
+            properties: {
+              title,
+              gridProperties: { frozenRowCount: 1 },
             },
           },
-        ],
+        })),
       }),
     });
   }
+}
+
+function inBodyToRow(rec) {
+  return [
+    rec.date,
+    rec.weight ?? '',
+    rec.smm ?? '',
+    rec.bfm ?? '',
+    rec.pbf ?? '',
+    rec.bmr ?? '',
+    rec.visceralFat ?? '',
+    rec.score ?? '',
+    rec.note || '',
+    JSON.stringify(rec),
+  ];
 }
 
 /**
@@ -186,7 +214,7 @@ export async function pushToSheet(state) {
   let token = await requestAccessToken(clientId);
 
   const runPush = async (tok) => {
-    await ensureNhatKyTab(sheetId, tok);
+    await ensureSheetTabs(sheetId, tok, [SHEET_TAB, INBODY_TAB]);
 
     const foodMap = new Map(getAllFoods(state).map((f) => [f.id, f]));
     const days = Object.values(state.days || {})
@@ -195,7 +223,7 @@ export async function pushToSheet(state) {
 
     const values = [HEADER_ROW, ...days.map((d) => dayToRow(d, foodMap))];
 
-    // Xóa nội dung cũ trước để không còn dòng thừa
+    // 1. Đẩy tab NhatKy
     const clearUrl = `${API_BASE}/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(`${SHEET_TAB}!A:N`)}:clear`;
     await sheetsFetch(clearUrl, tok, { method: 'POST', body: '{}' });
 
@@ -206,7 +234,20 @@ export async function pushToSheet(state) {
       body: JSON.stringify({ range, majorDimension: 'ROWS', values }),
     });
 
-    return { rowCount: days.length };
+    // 2. Đẩy tab InBody
+    const inbodyList = getInBodyRecords(state);
+    const inbodyValues = [INBODY_HEADER_ROW, ...inbodyList.map(inBodyToRow)];
+    const clearInbodyUrl = `${API_BASE}/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(`${INBODY_TAB}!A:J`)}:clear`;
+    await sheetsFetch(clearInbodyUrl, tok, { method: 'POST', body: '{}' });
+
+    const inbodyRange = `${INBODY_TAB}!A1:J${inbodyValues.length}`;
+    const updateInbodyUrl = `${API_BASE}/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(inbodyRange)}?valueInputOption=RAW`;
+    await sheetsFetch(updateInbodyUrl, tok, {
+      method: 'PUT',
+      body: JSON.stringify({ range: inbodyRange, majorDimension: 'ROWS', values: inbodyValues }),
+    });
+
+    return { rowCount: days.length, inbodyCount: inbodyList.length };
   };
 
   try {
@@ -234,8 +275,9 @@ export async function pullFromSheet(state) {
   let token = await requestAccessToken(clientId);
 
   const runPull = async (tok) => {
-    await ensureNhatKyTab(sheetId, tok);
+    await ensureSheetTabs(sheetId, tok, [SHEET_TAB, INBODY_TAB]);
 
+    // 1. Tải tab NhatKy
     const range = `${SHEET_TAB}!A2:N`;
     const getUrl = `${API_BASE}/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(range)}`;
     const data = await sheetsFetch(getUrl, tok);
@@ -271,7 +313,43 @@ export async function pullFromSheet(state) {
       remoteDays.push(fallback);
     }
 
-    return { remoteDays };
+    // 2. Tải tab InBody
+    const inbodyRange = `${INBODY_TAB}!A2:J`;
+    const getInbodyUrl = `${API_BASE}/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(inbodyRange)}`;
+    const inbodyData = await sheetsFetch(getInbodyUrl, tok);
+    const inbodyRows = Array.isArray(inbodyData.values) ? inbodyData.values : [];
+
+    const remoteInBody = [];
+    for (const row of inbodyRows) {
+      const dateStr = String(row[0] || '').trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) continue;
+      if (row[9]) {
+        try {
+          const parsed = JSON.parse(row[9]);
+          if (parsed && typeof parsed === 'object') {
+            parsed.date = dateStr;
+            remoteInBody.push(parsed);
+            continue;
+          }
+        } catch {
+          // fallback
+        }
+      }
+      remoteInBody.push({
+        id: `inbody-${dateStr}`,
+        date: dateStr,
+        weight: row[1] ? Number(row[1]) : null,
+        smm: row[2] ? Number(row[2]) : null,
+        bfm: row[3] ? Number(row[3]) : null,
+        pbf: row[4] ? Number(row[4]) : null,
+        bmr: row[5] ? Math.round(Number(row[5])) : null,
+        visceralFat: row[6] ? Number(row[6]) : null,
+        score: row[7] ? Math.round(Number(row[7])) : null,
+        note: row[8] ? String(row[8]) : '',
+      });
+    }
+
+    return { remoteDays, remoteInBody };
   };
 
   try {
