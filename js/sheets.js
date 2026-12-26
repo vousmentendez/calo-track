@@ -44,6 +44,16 @@ let accessToken = null;
 let tokenExpiresAt = 0;
 
 /**
+ * Chuẩn hóa Google OAuth Client ID (tự loại bỏ https:// hoặc dấu / thừa nếu lỡ dán kèm).
+ */
+export function sanitizeClientId(input = '') {
+  return String(input)
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/+$/, '');
+}
+
+/**
  * Trích xuất Sheet ID từ chuỗi ID thuần hoặc URL Google Sheets.
  */
 export function extractSheetId(input = '') {
@@ -205,7 +215,7 @@ function dayToRow(dayLog, foodMap) {
  * Đẩy toàn bộ dữ liệu nhật ký local lên tab "NhatKy".
  */
 export async function pushToSheet(state) {
-  const clientId = String(state.sheets?.clientId || '').trim();
+  const clientId = sanitizeClientId(state.sheets?.clientId || '');
   const sheetId = extractSheetId(state.sheets?.sheetId || '');
   if (!sheetId) {
     throw new Error('Vui lòng nhập Google Sheet ID trong Cài đặt.');
@@ -266,7 +276,7 @@ export async function pushToSheet(state) {
  * Tải dữ liệu từ tab "NhatKy" về để khôi phục.
  */
 export async function pullFromSheet(state) {
-  const clientId = String(state.sheets?.clientId || '').trim();
+  const clientId = sanitizeClientId(state.sheets?.clientId || '');
   const sheetId = extractSheetId(state.sheets?.sheetId || '');
   if (!sheetId) {
     throw new Error('Vui lòng nhập Google Sheet ID trong Cài đặt.');

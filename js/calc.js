@@ -297,7 +297,11 @@ export function getSuggestedOilGrams(mealId, mealItems = []) {
   const porkIds = ['thit-heo-than-song', 'thit-heo-nac-song', 'thit-ba-chi-song'];
   const chickenIds = ['uc-ga-song', 'dui-ga-song'];
   const beefIds = ['thit-bo-nac-song', 'thit-bo-xay-song'];
-  const fishIds = ['ca-ro-phi-song', 'ca-basa-song', 'ca-hoi-song'];
+  const fishIds = [
+    'ca-ro-phi-song', 'ca-basa-song', 'ca-hoi-song',
+    'ca-chim-trang', 'ca-chim-den', 'ca-loc', 'ca-thu', 'ca-nuc',
+    'ca-chep', 'ca-tram', 'ca-chem', 'ca-ngu', 'ca-bop', 'ca-mu',
+  ];
   const shrimpIds = ['tom-song', 'muc-song'];
 
   if (mealId === 'sang') {

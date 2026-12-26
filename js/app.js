@@ -27,7 +27,7 @@ import { renderWeightChart } from './chart.js';
 import { exportDaySummaryJpeg } from './export-image.js';
 import { CARB_SUGGESTION_OPTIONS, FOOD_CATEGORIES, normalizeVi } from './foods.js';
 import { renderInBodyTrendChart, renderInBodyVisualDashboard } from './inbody-view.js';
-import { extractSheetId, pullFromSheet, pushToSheet } from './sheets.js';
+import { extractSheetId, pullFromSheet, pushToSheet, sanitizeClientId } from './sheets.js';
 import {
   addCustomFood,
   getAllFoods,
@@ -1501,10 +1501,11 @@ function bindEvents() {
 
   // Settings: Google Sheets config & sync
   const saveSheetInputs = () => {
-    const clientId = $('sheetClientId').value.trim();
+    const clientId = sanitizeClientId($('sheetClientId').value);
     const sheetId = extractSheetId($('sheetIdInput').value);
     state.sheets.clientId = clientId;
     state.sheets.sheetId = sheetId;
+    $('sheetClientId').value = clientId;
     $('sheetIdInput').value = sheetId;
     saveState(state);
   };
